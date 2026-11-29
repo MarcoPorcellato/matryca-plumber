@@ -5,7 +5,10 @@ from __future__ import annotations
 import io
 import json
 import ssl
+import subprocess
+import sys
 from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -18,6 +21,65 @@ from scripts.release_qualification import sdist_build
 TAG = "v2.1.0-alpha.3"
 URL = "https://api.github.com/repos/MarcoPorcellato/matryca-plumber/releases/assets/1"
 WHEEL = "matryca_plumber-2.1.0a3-py3-none-any.whl"
+
+
+def test_fetch_cli_runs_offline_without_pytest(tmp_path: Path) -> None:
+    cli = Path(__file__).resolve().parents[1] / "scripts/qualify_release_package.py"
+    payload = b"synthetic release binding\n"
+    output = tmp_path / "binding.json"
+    runner = """
+import io
+import runpy
+import sys
+from pathlib import Path
+
+sys.modules["pytest"] = None
+sys.modules["_pytest"] = None
+
+def reject_network(event, _args):
+    if event.startswith("socket."):
+        raise AssertionError("Offline acquisition test opened a socket")
+
+sys.addaudithook(reject_network)
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(sys.argv[0]).resolve().parents[1]))
+from scripts.release_qualification import alpha1_public
+
+class Response(io.BytesIO):
+    status = 200
+
+alpha1_public._open = lambda _request: Response(b"synthetic release binding\\n")
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            runner,
+            str(cli),
+            "alpha-public-fetch",
+            "--url",
+            URL,
+            "--output",
+            str(output),
+            "--size",
+            str(len(payload)),
+            f"--sha256={sha256(payload).hexdigest()}",
+            "--kind",
+            "github",
+            "--release-tag",
+            TAG,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == result.stderr == ""
+    assert output.read_bytes() == payload
 
 
 @pytest.mark.parametrize("status", [403, 429, 500])
