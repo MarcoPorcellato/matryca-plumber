@@ -13,13 +13,13 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import IO, Literal
-
-import pytest
-from _pytest.main import Session
-from _pytest.reports import TestReport
+from typing import IO, TYPE_CHECKING, Literal
 
 from scripts.release_qualification import process as process_module
+
+if TYPE_CHECKING:
+    from _pytest.main import Session
+    from _pytest.reports import TestReport
 
 FocusedPlatform = Literal["linux", "macos", "windows"]
 
@@ -523,6 +523,8 @@ def pytest_collection_finish(session: Session) -> None:
     expected = _expected_plugin_nodes()
     actual = tuple(item.nodeid for item in session.items)
     if actual != expected:
+        import pytest
+
         pytest.exit("Focused test collection did not match selection.", returncode=4)
 
 
