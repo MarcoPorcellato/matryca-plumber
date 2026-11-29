@@ -1,7 +1,33 @@
 ## [Unreleased]
 
+## [2.1.0]
+
+Target scope: ordinary Logseq OG/Markdown CLI, MCP and Shadow operation on
+Linux x86_64 and macOS arm64. Windows installed-package qualification and the
+experimental OG gateway remain separate. No general Parser-version range or
+Trama support is implied.
+
+### Added
+
+- **Canonical journal reads** — use the bounded `journal_day` read target
+  with an ISO date to retrieve one canonical Markdown journal and its source
+  digest, without querying Shadow or mutating the graph.
+
+### Security
+
+- **Dependency hardening** — carry forward targeted runtime, build and
+  frontend dependency fixes from the 2.1.0 prerelease series. The final
+  candidate preserves the RC1 dependency selections.
+
 ### Fixed
 
+- **Bounded dashboard reads** — on Linux and macOS, enforce a 1,800-second
+  execution limit and a five-second cleanup deadline for dashboard work.
+  Cancellation does not return partial counts as complete results or imply
+  representative performance.
+- **Bootstrap and read-only guidance** — report graph-local catalog progress
+  separately from external Shadow readiness without changing the Soft Gate,
+  write permissions or the legacy status fields.
 - **Public RC1 qualification** — retain bounded, sanitized acquisition diagnostics
   in failed S3 receipts so maintainers can identify the failed asset or check.
   Start public artifact acquisition without requiring the test-only pytest dependency.

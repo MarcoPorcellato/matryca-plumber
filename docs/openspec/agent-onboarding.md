@@ -1,11 +1,17 @@
 ---
 type: Document
 ---
-# Agent onboarding (`llms.txt`) — v2.0 stable, v2.1.0rc1 prepublication, and prerelease history
+# Agent onboarding (`llms.txt`) — v2.1.0 first-stable scope and prerelease history
 
 **Milestone:** v1.9.2 — Agent-zero-friction distribution · v1.9.5 — LLM OS / `bootstrap_status` · v1.9.6 — Hermes lazy AST · v1.9.7 — AX robustness · v1.9.8 — doc harmonization · v1.9.9 — Security & Sandbox · v1.9.10 — Sovereign UI fast startup + `status` vs `start` docs · v1.9.11 — Sovereign UI reliability (lazy bootstrap on save/start/L1) · v1.11.x — Tana import, graph layer boundary refactor  
 **Artifacts:** [`llms.txt`](../../llms.txt) (repo root), [`.well-known/llms.txt`](../../.well-known/llms.txt) (canonical URL path)  
 **Companion specs:** [`agent-dx.md`](agent-dx.md) (CLI `--json`, `context load`, Journey Log) · [`agent-ax-robustness.md`](agent-ax-robustness.md) (lenient page titles, safe writes) · [`security-sandbox.md`](security-sandbox.md) (path sandbox, bounded JSON, CI read gate)
+
+The [v2.1.0 first-stable qualification plan](../quality/V2_1_0_STABLE_RELEASE_QUALIFICATION_PLAN_2026-11-15.md)
+targets ordinary Logseq OG/Markdown operation on Linux x86_64 and macOS arm64.
+Use only published versions with applicable release evidence. Windows installation
+qualification, the experimental gateway, and admission by Trama remain separate
+from this package-version scope.
 
 External LLM hosts must reach Matryca Plumber through a **published versioned PyPI
 wheel**, not a cloned development tree. The stable `v2.0.0` distribution contract uses
