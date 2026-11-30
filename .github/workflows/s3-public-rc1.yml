@@ -89,7 +89,7 @@ jobs:
             test "$(git -C s3-alpha-source rev-parse 'HEAD^{tree}')" = 22bced0e8eef57595acdfed12933e53905f22a95
             test -z "$(git -C s3-alpha-source status --porcelain --untracked-files=all)"
           fi
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
       - name: Provision pinned native tools and independent builder
@@ -146,7 +146,7 @@ jobs:
           "$S3_TOOLS" -B -m scripts.release_qualification.first_stable_s3 verify-reports --target "$TARGET" --reports "$S3_ROOT/s3-reports" --outcome "$CASES_OUTCOME"
       - name: Preserve sanitized case reports
         if: ${{ always() && steps.reports.outcome == 'success' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: s3-public-rc1-${{ env.TARGET }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
