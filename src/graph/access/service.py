@@ -13,10 +13,11 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from ...utils.platform_lock import flock_available, flock_degradation_allowed
 from ..safety.write_policy import is_graph_read_only
 from . import CONTRACT_VERSION
 from .index import BlockHandle, GraphIndex, Resolution
-from .model import DocumentRecord
+from .model import DocumentRecord, property_key
 from .query import (
     SUPPORTED_FILTERS,
     DateRange,
@@ -248,14 +249,15 @@ def graph_overview(index: GraphIndex) -> dict[str, Any]:
     page_keys: Counter[str] = Counter()
     blocks = ids = 0
     for doc in docs:
-        page_keys.update(p.key.lower() for p in doc.page_properties)
+        page_keys.update(property_key(p.key) for p in doc.page_properties)
         for block in doc.blocks:
             blocks += 1
             ids += 1 if block.persisted_id else 0
-            keys.update(p.key.lower() for p in block.properties)
+            keys.update(property_key(p.key) for p in block.properties)
     return ok(
         layout=index.layout.describe(),
         read_only=is_graph_read_only(),
+        cross_process_locking=flock_available() and not flock_degradation_allowed(),
         counts={
             "pages": len(docs) - len(journals),
             "journals": len(journals),

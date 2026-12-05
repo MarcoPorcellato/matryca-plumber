@@ -31,7 +31,14 @@ from datetime import date
 from typing import Any
 
 from .index import BlockHandle, GraphIndex
-from .model import UUID_TEXT, BlockRecord, DocumentRecord, PropertyEntry, split_reference_list
+from .model import (
+    UUID_TEXT,
+    BlockRecord,
+    DocumentRecord,
+    PropertyEntry,
+    property_key,
+    split_reference_list,
+)
 from .textnorm import MATCH_MODES, TextMatcher, fold_key
 
 Predicate = Callable[[BlockHandle], bool]
@@ -254,10 +261,10 @@ class QueryCompiler:
         op = spec.get("op", "exists" if "value" not in spec else "equals")
         if op not in PROPERTY_OPS:
             raise QueryError("invalid_filter", f"{where}.op must be one of {list(PROPERTY_OPS)}")
-        wanted = name.strip().lower()
+        wanted = property_key(name)
 
         def entries(props: tuple[PropertyEntry, ...]) -> list[PropertyEntry]:
-            return [p for p in props if p.key.lower() == wanted]
+            return [p for p in props if property_key(p.key) == wanted]
 
         if op == "exists":
             if "value" in spec:

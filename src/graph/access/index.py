@@ -39,6 +39,7 @@ from .model import (
     PropertyEntry,
     extract_references,
     parse_block_ref,
+    property_key,
     split_reference_list,
 )
 from .textnorm import fold_key
@@ -48,7 +49,7 @@ _SYNTHETIC_PARSER_KEYS = frozenset({"heading_level"})
 
 
 def _norm_key(key: str) -> str:
-    return key.strip().lower().replace("_", "-")
+    return property_key(key)
 
 
 def _locate_properties(
@@ -134,7 +135,7 @@ def build_document(
         props = _locate_properties(lines, start, end, parser_keys)
         persisted: str | None = None
         for prop in props:
-            if prop.key.lower() == "id" and UUID_TEXT.match(prop.value):
+            if property_key(prop.key) == "id" and UUID_TEXT.match(prop.value):
                 persisted = prop.value.lower()
         index = len(blocks)
         own = "\n".join(lines[start - 1 : end])
@@ -188,12 +189,12 @@ def build_document(
     # Logseq treats the first block's properties as page properties.
     effective = list(page_props)
     if blocks and blocks[0].is_pre_block:
-        effective += [p for p in blocks[0].properties if p.key.lower() != "id"]
+        effective += [p for p in blocks[0].properties if property_key(p.key) != "id"]
     aliases: list[str] = []
     for prop in effective:
-        if prop.key.lower() in {"alias", "aliases"}:
+        if property_key(prop.key) in {"alias", "aliases"}:
             aliases += split_reference_list(prop.value)
-        elif prop.key.lower() == "title" and prop.value.strip() and journal_date is None:
+        elif property_key(prop.key) == "title" and prop.value.strip() and journal_date is None:
             doc.title = prop.value.strip()
     doc.page_properties = tuple(effective)
     doc.page_refs = extract_references("\n".join(lines[: first_block_line - 1]), page_props)

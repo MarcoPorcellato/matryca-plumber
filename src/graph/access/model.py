@@ -39,6 +39,16 @@ LOCATOR = re.compile(r"^(?P<path>.+\.md)#L(?P<line>\d+)$")
 REFERENCE_LIST_PROPERTIES = frozenset({"tags", "alias", "aliases", "page-tags"})
 
 
+def property_key(name: str) -> str:
+    """Canonical form of a property name, used wherever two names are compared.
+
+    Logseq treats ``Record_Date``, ``record_date`` and ``record-date`` as one property.
+    Indexing, queries, validation and mutations all compare names through this function;
+    the spelling written on disk is never changed by it.
+    """
+    return name.strip().lower().replace("_", "-")
+
+
 def split_reference_list(value: str) -> list[str]:
     """Split a ``tags::``-style value into page names (``[[A B]], c`` → A B, c)."""
     out: list[str] = []
@@ -89,7 +99,7 @@ def extract_references(text: str, properties: tuple[PropertyEntry, ...] = ()) ->
     tags = [m.group(1).rstrip(".,:") for m in _HASH_TAG.finditer(_PAGE_REF.sub(" ", masked))]
     tags += [m.group(1).strip() for m in re.finditer(r"#\[\[([^\[\]\n]+?)\]\]", masked)]
     for prop in properties:
-        key = prop.key.lower()
+        key = property_key(prop.key)
         if key in REFERENCE_LIST_PROPERTIES and key not in ("alias", "aliases"):
             items = split_reference_list(prop.value)
             page_refs += items
@@ -127,9 +137,9 @@ class BlockRecord:
         return f"{self.rel_path}#L{self.line_start}"
 
     def property_value(self, key: str) -> str | None:
-        wanted = key.lower()
+        wanted = property_key(key)
         for prop in self.properties:
-            if prop.key.lower() == wanted:
+            if property_key(prop.key) == wanted:
                 return prop.value
         return None
 
@@ -203,9 +213,9 @@ class DocumentRecord:
         return out
 
     def page_property_value(self, key: str) -> str | None:
-        wanted = key.lower()
+        wanted = property_key(key)
         for prop in self.page_properties:
-            if prop.key.lower() == wanted:
+            if property_key(prop.key) == wanted:
                 return prop.value
         return None
 
@@ -239,5 +249,6 @@ __all__ = [
     "References",
     "extract_references",
     "parse_block_ref",
+    "property_key",
     "split_reference_list",
 ]
