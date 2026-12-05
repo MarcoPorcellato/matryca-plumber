@@ -118,10 +118,40 @@ def build_graph(root: Path, files: dict[str, str] | None = None) -> Path:
     return root
 
 
-def tree_digest(root: Path) -> dict[str, str]:
-    """Map every file under ``root`` (hidden ones included) to its sha256."""
+def tree_digest(root: Path, *, include_locks: bool = True) -> dict[str, str]:
+    """Map every file under ``root`` (hidden ones included) to its sha256.
+
+    ``include_locks=False`` leaves out the ``.<name>.matryca.lock`` files that the
+    upstream page lock keeps beside a page after a write.
+    """
     return {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(root.rglob("*"))
-        if path.is_file()
+        if path.is_file() and (include_locks or not path.name.endswith(".matryca.lock"))
     }
+
+
+def revision(root: Path, rel: str) -> str:
+    """sha256 of one file's bytes, as the read tools report it."""
+    return hashlib.sha256((root / rel).read_bytes()).hexdigest()
+
+
+def append_from_another_process(graph: str, target: str, label: str) -> str:
+    """Append one block from a separate process, retrying when another writer got in first.
+
+    Returns ``"applied"`` or the last error code. Used by the lock contention test.
+    """
+    from src.graph.access import mutations
+    from src.graph.access.index import GraphIndex
+
+    index = GraphIndex(graph)
+    code = "not_attempted"
+    for _attempt in range(40):
+        index.refresh()
+        result = mutations.append_blocks(index, target, [{"text": label}], dry_run=False)
+        if result["ok"] and result["applied"]:
+            return "applied"
+        code = result["error"]["code"]
+        if code != "conflict_modified":
+            break
+    return code

@@ -18,7 +18,14 @@ from src.agent.mcp_graph_access import GRAPH_ACCESS_TOOL_NAMES, register_graph_a
 from src.agent.mcp_server import register_mcp_tools
 from src.graph.access.index import reset_graph_indexes_for_tests
 
-from tests.graph_access_support import ID_DECISION, ID_RECORD, RECORD_TYPE, build_graph, tree_digest
+from tests.graph_access_support import (
+    ID_DECISION,
+    ID_RECORD,
+    RECORD_TYPE,
+    build_graph,
+    revision,
+    tree_digest,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 LEGACY_TOOLS = [
@@ -208,6 +215,7 @@ async def test_scenario_f_every_mcp_mutation_is_rejected_when_read_only(
     app = make_app()
     before = tree_digest(graph)
     outline = [{"text": "Απαγορευμένη εγγραφή"}]
+    sha = revision(graph, "journals/2031_01_12.md")
     new_tool_attempts: list[tuple[str, dict[str, Any]]] = [
         ("create_page", {"title": "Νέα σελίδα", "dry_run": False}),
         ("create_page", {"journal_date": "2031-09-09", "dry_run": False}),
@@ -216,9 +224,17 @@ async def test_scenario_f_every_mcp_mutation_is_rejected_when_read_only(
         ("update_block", {"ref": ID_RECORD, "text": "αλλαγή", "dry_run": False}),
         (
             "update_block",
-            {"ref": "journals/2031_01_12.md#L11", "persist_id": True, "dry_run": False},
+            {
+                "ref": "journals/2031_01_12.md#L11",
+                "persist_id": True,
+                "expected_sha256": sha,
+                "dry_run": False,
+            },
         ),
-        ("move_block", {"ref": "journals/2031_01_12.md#L14", "dry_run": False}),
+        (
+            "move_block",
+            {"ref": "journals/2031_01_12.md#L14", "expected_sha256": sha, "dry_run": False},
+        ),
     ]
     for name, arguments in new_tool_attempts:
         result = await call(app, name, **arguments)

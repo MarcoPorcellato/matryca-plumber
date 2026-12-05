@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import os
+import threading
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
-from src.graph.access import service
+from src.graph.access import mutations, service
 from src.graph.access.index import GraphIndex, get_graph_index, reset_graph_indexes_for_tests
 from src.graph.access.layout import GraphLayout, JournalDateFormat
 from src.graph.access.textnorm import TextMatcher, fold
@@ -470,3 +471,122 @@ def test_duplicate_ids_are_reported_and_not_silently_resolved(graph: Path) -> No
     assert list(index.duplicate_ids()) == [ID_RECORD]
     assert service.get_block(index, ID_RECORD)["error"]["code"] == "block_id_ambiguous"
     assert len(service.resolve_reference(index, ID_RECORD)["matches"]) == 2
+
+
+# -- review regressions: identity, concurrency, configuration ------------------------
+
+
+def test_accent_distinct_titles_resolve_exactly_and_loose_names_are_ambiguous(
+    tmp_path: Path,
+) -> None:
+    root = build_graph(
+        tmp_path / "g",
+        {
+            "logseq/config.edn": FILES["logseq/config.edn"],
+            "pages/Νόμος.md": "alias:: [[Θεσμός]]\n\n- Κανόνας δικαίου\n",
+            "pages/Νομός.md": "- Διοικητική περιφέρεια\n",
+            "journals/2031_04_01.md": "- Επίσκεψη στον [[Νομός]] και μελέτη για τον [[Νόμος]].\n- Ασαφές [[ΝΟΜΟΣ]].\n",
+        },
+    )
+    index = get_graph_index(root)
+    law, region = index.resolve_document("Νόμος"), index.resolve_document("Νομός")
+    assert law is not None and law.rel_path == "pages/Νόμος.md"
+    assert region is not None and region.rel_path == "pages/Νομός.md"
+    assert (
+        index.resolve("Θεσμός").tier == "alias" and index.resolve("νόμος").tier == "title_casefold"
+    )
+
+    loose = index.resolve("νομος")
+    assert loose.ambiguous and loose.doc is None and loose.tier == "normalized"
+    assert sorted(d.rel_path for d in loose.candidates) == ["pages/Νομός.md", "pages/Νόμος.md"]
+
+    for exact, expected_line in (("Νόμος", 1), ("Νομός", 1)):
+        incoming = service.get_references(index, exact, direction="incoming")
+        assert [(i["document"]["path"], i["lines"]["start"]) for i in incoming["incoming"]] == [
+            ("journals/2031_04_01.md", expected_line)
+        ]
+    # The link written without accents names neither page; it is not attributed to the first match.
+    assert [h.block.line_start for h in index.unresolved_backlinks("ΝΟΜΟΣ")] == [2]
+
+    refused = service.get_references(index, "νομος")
+    assert refused["error"]["code"] == "reference_ambiguous"
+    assert sorted(c["path"] for c in refused["error"]["details"]["candidates"]) == [
+        "pages/Νομός.md",
+        "pages/Νόμος.md",
+    ]
+    read = service.read_pages(index, refs=["νομος", "Νομός"])
+    assert [i["status"] for i in read["items"]] == ["ambiguous", "ok"]
+    assert service.query_blocks(index, {"page": "ΝΟΜΟΣ"})["error"]["code"] == "page_ambiguous"
+    assert service.query_blocks(index, {"page": "Νομός"})["total"] == 1
+    resolved = service.resolve_reference(index, "νομος")
+    assert resolved["ambiguous"] and len(resolved["matches"]) == 2
+    strict = service.resolve_reference(index, "Νόμος")
+    assert [m["path"] for m in strict["matches"]] == ["pages/Νόμος.md"]
+    assert [s["path"] for s in strict["similar"]] == ["pages/Νομός.md"]
+
+    before = tree_digest(root)
+    appended = mutations.append_blocks(index, "νομος", [{"text": "x"}], dry_run=False)
+    assert appended["error"]["code"] == "target_ambiguous"
+    assert tree_digest(root) == before
+    assert mutations.create_page(index, title="Νομος")["ok"], "a third spelling is a different page"
+    assert mutations.create_page(index, title="νόμος")["error"]["code"] == "already_exists"
+
+
+def test_queries_stay_consistent_while_files_change_underneath(graph: Path) -> None:
+    index = get_graph_index(graph)
+    target = graph / "journals" / "2031_02_05.md"
+    stop = threading.Event()
+    failures: list[BaseException] = []
+
+    def writer() -> None:
+        for round_number in range(40):
+            lines = "".join(
+                f"- Γραμμή {round_number}-{n} [[99/2031]]\n" for n in range(round_number % 5 + 1)
+            )
+            target.write_text(lines, encoding="utf-8")
+        stop.set()
+
+    def reader() -> None:
+        try:
+            while not stop.is_set():
+                with index.exclusive():
+                    found = service.query_blocks(index, {"links_to": "99/2031"}, limit=500)
+                    assert found["ok"] and found["total"] == len(found["items"])
+                    for item in found["items"]:
+                        block = service.get_block(index, item["ref"])
+                        assert block["ok"], (item["ref"], block)
+                    links = service.get_references(index, "99/2031", limit=500)
+                    assert links["ok"] and links["incoming_total"] == found["total"]
+        except BaseException as exc:  # noqa: BLE001 - surfaced to the main thread below
+            failures.append(exc)
+            stop.set()
+
+    threads = [threading.Thread(target=reader) for _ in range(4)] + [
+        threading.Thread(target=writer)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=120)
+    assert not failures, failures[0]
+    assert all(not thread.is_alive() for thread in threads)
+
+
+def test_config_change_to_empty_directories_clears_every_lookup(graph: Path) -> None:
+    index = get_graph_index(graph)
+    generation = index.generation
+    assert index.resolve_document("99/2031") is not None and index.page_backlinks(
+        "pages/Δοκιμαστική Απόφαση.md"
+    )
+    (graph / "logseq" / "config.edn").write_text(
+        '{:pages-directory "nowhere" :journals-directory "nothing-here"}', encoding="utf-8"
+    )
+    index = get_graph_index(graph)
+    assert index.generation > generation
+    assert index.documents() == [] and index.journal_dates() == []
+    assert index.resolve_document("99/2031") is None and not index.resolve("2031-01-10").candidates
+    assert index.blocks_with_id(ID_RECORD) == [] and index.attachment_references() == {}
+    assert index.page_backlinks("pages/Δοκιμαστική Απόφαση.md") == []
+    assert service.get_block(index, ID_RECORD)["error"]["code"] == "block_not_found"
+    assert service.graph_overview(index)["counts"]["blocks"] == 0
+    assert service.query_blocks(index, {"depth": {"min": 0}})["total"] == 0
