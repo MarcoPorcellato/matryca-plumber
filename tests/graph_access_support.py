@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import Any
 
 ID_RECORD = "11111111-1111-4111-8111-111111111111"
 ID_HIGHLIGHT = "22222222-2222-4222-8222-222222222222"
@@ -155,3 +156,29 @@ def append_from_another_process(graph: str, target: str, label: str) -> str:
         if code != "conflict_modified":
             break
     return code
+
+
+def append_with_id_when_released(
+    graph: str, target: str, new_id: str, barrier: Any, results: Any
+) -> None:
+    """In a separate process: validate, wait at the barrier, then try to commit ``new_id``.
+
+    The barrier sits immediately before the graph-wide id lock, so both processes have
+    already passed their own id check when the race for the commit starts.
+    """
+    from src.graph.access import mutations
+    from src.graph.access.index import GraphIndex
+
+    index = GraphIndex(graph)
+    index.refresh()
+    real_lock = mutations._graph_id_lock
+
+    def lock_after_barrier(idx: Any) -> Any:
+        barrier.wait(timeout=60)
+        return real_lock(idx)
+
+    mutations._graph_id_lock = lock_after_barrier  # type: ignore[assignment]
+    result = mutations.append_blocks(
+        index, target, [{"text": "Ίδια ταυτότητα", "properties": {"id": new_id}}], dry_run=False
+    )
+    results.put("applied" if result["ok"] else result["error"]["code"])

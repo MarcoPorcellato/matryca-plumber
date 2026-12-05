@@ -19,6 +19,7 @@ from tests.graph_access_support import (
     ID_RECORD,
     RECORD_TYPE,
     append_from_another_process,
+    append_with_id_when_released,
     build_graph,
     revision,
     tree_digest,
@@ -235,6 +236,7 @@ def test_update_block_on_unbulleted_first_block_and_multiline_text(graph: Path) 
         index,
         f"{FIRST_JOURNAL}#L8",
         text="**Πρόσωπο Α:**\n> Μία μόνο γραμμή.",
+        expected_sha256=revision(graph, FIRST_JOURNAL),
         expected_block_sha256=block_hash,
         dry_run=False,
     )
@@ -486,7 +488,7 @@ def test_stale_locator_needs_a_revision_and_never_retargets(graph: Path) -> None
                 index, locator, text="x", expected_block_sha256=block_sha, dry_run=False
             )
         )
-        == "conflict_modified"
+        == "revision_required"
     )
     assert (
         code(
@@ -826,3 +828,273 @@ def test_trailing_blank_lines_and_missing_final_newline_are_preserved(tmp_path: 
     )
     assert first["ok"], first
     assert bom.read_bytes() == b"\xef\xbb\xbf" + "- Άλφα\n- Β\n".encode()
+
+
+# -- second review: identity, cross-process ids, structure, in-place edits -----------
+
+
+def test_wrapped_or_padded_locators_need_a_revision_too(graph: Path) -> None:
+    index = get_graph_index(graph)
+    before = tree_digest(graph)
+    for ref in (
+        f"(({RECORD_JOURNAL}#L11))",
+        f"  (({RECORD_JOURNAL}#L11))  ",
+        f"(( {RECORD_JOURNAL}#L11 ))",
+        f" {RECORD_JOURNAL}#L11 ",
+    ):
+        assert (
+            code(mutations.update_block(index, ref, text="x", dry_run=False)) == "revision_required"
+        ), ref
+        assert (
+            code(mutations.append_blocks(index, ref, [{"text": "x"}], dry_run=False))
+            == "revision_required"
+        ), ref
+        assert code(mutations.move_block(index, ref, dry_run=False)) == "revision_required", ref
+        assert (
+            code(mutations.move_block(index, ID_RECORD, new_parent=ref, dry_run=False))
+            == "revision_required"
+        ), ref
+    assert tree_digest(graph) == before
+    wrapped = mutations.update_block(
+        index,
+        f"(({RECORD_JOURNAL}#L11))",
+        set_properties={"status": "ok"},
+        expected_sha256=revision(graph, RECORD_JOURNAL),
+    )
+    assert wrapped["ok"], "with the document revision the wrapped form resolves like the plain one"
+    assert mutations.update_block(index, f"(({ID_RECORD}))", set_properties={"status": "ok"})["ok"]
+
+
+def test_identical_blocks_are_not_told_apart_by_block_hash(tmp_path: Path) -> None:
+    root = build_graph(tmp_path / "g", {"logseq/config.edn": FILES["logseq/config.edn"]})
+    (root / "pages").mkdir()
+    page = root / "pages" / "πρότυπο.md"
+    page.write_bytes("- Συμβάν Α\n  - Συνέχεια\n- Συμβάν Β\n  - Συνέχεια\n".encode())
+    index = get_graph_index(root)
+    locator = "pages/πρότυπο.md#L2"
+    seen = service.get_block(index, locator, include=["ancestors"])["block"]
+    assert seen["ancestors"][0]["heading"] == "Συμβάν Α"
+    doc_sha, block_sha = seen["document"]["sha256"], seen["sha256"]
+
+    reordered = "- Συμβάν Β\n  - Συνέχεια\n- Συμβάν Α\n  - Συνέχεια\n".encode()
+    page.write_bytes(reordered)
+    index = get_graph_index(root)
+    now = service.get_block(index, locator, include=["ancestors"])["block"]
+    assert now["sha256"] == block_sha and now["ancestors"][0]["heading"] == "Συμβάν Β", (
+        "same locator, same block hash, different logical block"
+    )
+
+    only_block_hash = mutations.update_block(
+        index,
+        locator,
+        set_properties={"date": "[[2031/05/01]]"},
+        expected_block_sha256=block_sha,
+        dry_run=False,
+    )
+    assert code(only_block_hash) == "revision_required"
+    with_document = mutations.update_block(
+        index,
+        locator,
+        set_properties={"date": "[[2031/05/01]]"},
+        expected_sha256=doc_sha,
+        expected_block_sha256=block_sha,
+        dry_run=False,
+    )
+    assert code(with_document) == "conflict_modified"
+    assert page.read_bytes() == reordered
+
+
+@pytest.mark.integration
+def test_two_processes_cannot_commit_the_same_new_id_to_different_files(graph: Path) -> None:
+    context = multiprocessing.get_context("spawn")
+    barrier, results = context.Barrier(2), context.Queue()
+    workers = [
+        context.Process(
+            target=append_with_id_when_released, args=(str(graph), target, NEW_ID, barrier, results)
+        )
+        for target in (FIRST_JOURNAL, RECORD_JOURNAL)
+    ]
+    for worker in workers:
+        worker.start()
+    outcomes = sorted(results.get(timeout=120) for _ in workers)
+    for worker in workers:
+        worker.join(timeout=60)
+    assert outcomes == ["applied", "id_conflict"]
+    index = GraphIndex(graph)
+    index.refresh()
+    assert len(index.blocks_with_id(NEW_ID)) == 1 and index.duplicate_ids() == {}
+    assert (graph / mutations.GRAPH_ID_LOCK_NAME).exists()
+    assert service.graph_overview(index)["counts"]["journals"] == 4
+
+
+def test_moved_subtree_really_ends_up_under_the_requested_parent(
+    graph: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index = get_graph_index(graph)
+    sha = revision(graph, RECORD_JOURNAL)
+    before_outline = service.read_pages(index, refs=[RECORD_JOURNAL], content="outline")["items"][
+        0
+    ]["outline"]
+    assert [c["heading"] for c in before_outline[0]["children"]] == [
+        "### Σχόλια",
+        "Συνέχεια",
+        "Συνέχεια",
+    ]
+
+    # A move that would land the block beside its target instead of under it is refused.
+    real_indent = mutations._child_indent
+    monkeypatch.setattr(
+        mutations,
+        "_child_indent",
+        lambda doc, parent: mutations._leading(doc.lines[parent.line_start - 1]),
+    )
+    wrong = mutations.move_block(
+        index,
+        f"{RECORD_JOURNAL}#L14",
+        new_parent=f"{RECORD_JOURNAL}#L8",
+        expected_sha256=sha,
+        dry_run=False,
+    )
+    assert code(wrong) == "result_validation_failed"
+    assert revision(graph, RECORD_JOURNAL) == sha
+    monkeypatch.setattr(mutations, "_child_indent", real_indent)
+
+    moved = mutations.move_block(
+        index,
+        f"{RECORD_JOURNAL}#L14",
+        new_parent=f"{RECORD_JOURNAL}#L8",
+        expected_sha256=sha,
+        dry_run=False,
+    )
+    assert moved["ok"] and moved["applied"], moved
+    outline = service.read_pages(get_graph_index(graph), refs=[RECORD_JOURNAL], content="outline")[
+        "items"
+    ][0]["outline"]
+    record = outline[0]
+    assert [c["heading"] for c in record["children"]] == ["### Σχόλια", "Συνέχεια"]
+    comments = record["children"][0]
+    assert [c["heading"] for c in comments["children"]] == [f"(({ID_HIGHLIGHT}))", "Συνέχεια"]
+    arrived = comments["children"][1]
+    assert arrived["dates"]["block_date"] == ["2031-02-10"], "its property travelled with it"
+    assert [c["heading"] for c in arrived["children"]] == ["Πολύ μεταγενέστερη εξέλιξη."]
+    assert record["children"][1]["dates"]["block_date"] == ["2031-01-14"], (
+        "the sibling is untouched"
+    )
+    assert outline[1]["heading"].startswith("Άσχετη σημείωση")
+
+
+def test_appended_children_join_the_right_parent_and_leave_the_tree_alone(
+    graph: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index = get_graph_index(graph)
+    sha = revision(graph, RECORD_JOURNAL)
+
+    def shape(root: Path) -> list[tuple[int, str, list[str]]]:
+        fresh = GraphIndex(root)
+        fresh.refresh()
+        doc = fresh.document(RECORD_JOURNAL)
+        assert doc is not None
+        return [(b.depth, doc.first_line(b), [p.key for p in b.properties]) for b in doc.blocks]
+
+    before = shape(graph)
+    # An append that would attach the new blocks one level too shallow is refused.
+    real_indent = mutations._child_indent
+    monkeypatch.setattr(
+        mutations,
+        "_child_indent",
+        lambda doc, parent: mutations._leading(doc.lines[parent.line_start - 1]),
+    )
+    wrong = mutations.append_blocks(
+        index, f"{RECORD_JOURNAL}#L11", FOLLOW_UP, expected_sha256=sha, dry_run=False
+    )
+    assert code(wrong) == "result_validation_failed"
+    assert revision(graph, RECORD_JOURNAL) == sha
+    monkeypatch.setattr(mutations, "_child_indent", real_indent)
+
+    done = mutations.append_blocks(
+        index, f"{RECORD_JOURNAL}#L11", FOLLOW_UP, expected_sha256=sha, dry_run=False
+    )
+    assert done["ok"] and done["applied"], done
+    after = shape(graph)
+    new = [(2, "Συνέχεια", ["date"]), (3, "Νέα εξέλιξη δοκιμής", [])]
+    assert after == [*before[:6], *new, *before[6:]], (
+        "existing blocks keep depth, order and properties"
+    )
+    parent = service.get_block(
+        get_graph_index(graph), f"{RECORD_JOURNAL}#L11", include=["children"]
+    )["block"]
+    assert [c["heading"] for c in parent["children"]] == [
+        "Μεταγενέστερη εξέλιξη, βλέπε [[2031/01/10]].",
+        "Συνέχεια",
+    ]
+
+
+def test_property_edits_happen_in_place_without_regrouping_lines(tmp_path: Path) -> None:
+    root = build_graph(tmp_path / "g", {"logseq/config.edn": FILES["logseq/config.edn"]})
+    (root / "pages").mkdir()
+    page = root / "pages" / "ανάμεικτο.md"
+    original = [
+        "- Τίτλος block",
+        "  k1:: α",
+        "  σώμα πρώτο",
+        "  k2:: β",
+        "  σώμα δεύτερο",
+        "\t- παιδί",
+        "\t  k1:: παιδιού",
+        "- άλλο block",
+    ]
+    page.write_bytes(("\n".join(original) + "\n").encode())
+    rel = "pages/ανάμεικτο.md"
+    index = get_graph_index(root)
+
+    changed = mutations.update_block(
+        index,
+        f"{rel}#L1",
+        set_properties={"k1": "ω", "k3": "νέο"},
+        expected_sha256=revision(root, rel),
+        dry_run=False,
+    )
+    assert changed["ok"] and changed["applied"], changed
+    lines = page.read_bytes().decode().rstrip("\n").split("\n")
+    inserted = [n for n, line in enumerate(lines) if line == "  k3:: νέο"]
+    assert len(inserted) == 1
+    assert PROPERTY_AT(lines[inserted[0] - 1]), (
+        "a new property goes right after an existing property"
+    )
+    without_new = lines[: inserted[0]] + lines[inserted[0] + 1 :]
+    assert without_new == ["- Τίτλος block", "  k1:: ω", *original[2:]], (
+        "every other line keeps its position; only the k1 line changed"
+    )
+
+    index = get_graph_index(root)
+    removed = mutations.update_block(
+        index,
+        f"{rel}#L1",
+        remove_properties=["k3"],
+        expected_sha256=revision(root, rel),
+        dry_run=False,
+    )
+    assert removed["ok"] and removed["removed_properties"] == ["k3"]
+    assert page.read_bytes().decode().rstrip("\n").split("\n") == [
+        "- Τίτλος block",
+        "  k1:: ω",
+        *original[2:],
+    ]
+
+    index = get_graph_index(root)
+    retitled = mutations.update_block(
+        index,
+        f"{rel}#L1",
+        text="Νέος τίτλος\nνέο σώμα",
+        expected_sha256=revision(root, rel),
+        dry_run=False,
+    )
+    assert retitled["ok"], retitled
+    final = page.read_bytes().decode().rstrip("\n").split("\n")
+    assert final[0] == "- Νέος τίτλος" and final[1] == "  k1:: ω" and "  νέο σώμα" in final
+    assert final[-3:] == original[-3:], "children and later blocks are untouched"
+    assert_identities_intact(root)
+
+
+def PROPERTY_AT(line: str) -> bool:  # noqa: N802 - reads as a predicate in the assertion above
+    return "::" in line
