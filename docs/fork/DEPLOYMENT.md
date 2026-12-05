@@ -117,8 +117,11 @@ Set `MATRYCA_READ_ONLY=false` in the fork's launcher only. Consider first:
 
 ## Updating the fork
 
+Here `upstream` is the original project's remote and `origin` is your own
+copy of the fork.
+
 ```bash
-cd ~/repos/matryca-plumber && git fetch origin && git rebase origin/main
+cd ~/repos/matryca-plumber && git fetch upstream && git rebase upstream/main
 ```
 
 Then run the tests, rebuild the wheel and reinstall it into the same
