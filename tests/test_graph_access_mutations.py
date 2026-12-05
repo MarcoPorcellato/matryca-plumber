@@ -12,6 +12,7 @@ import pytest
 from src.graph.access import mutations, service
 from src.graph.access.index import GraphIndex, get_graph_index, reset_graph_indexes_for_tests
 from src.graph.safety import write_policy
+from src.utils.platform_lock import flock_available
 
 from tests.graph_access_support import (
     FILES,
@@ -23,6 +24,12 @@ from tests.graph_access_support import (
     build_graph,
     revision,
     tree_digest,
+)
+
+# Writes that add block ids, and lock-file assertions, need a lock that really excludes other
+# processes. Without fcntl.flock (native Windows) those writes are refused by design.
+needs_cross_process_lock = pytest.mark.skipif(
+    not flock_available(), reason="needs fcntl.flock for cross-process locking"
 )
 
 RECORD_JOURNAL = "journals/2031_01_12.md"
@@ -248,6 +255,7 @@ def test_update_block_on_unbulleted_first_block_and_multiline_text(graph: Path) 
     ]
 
 
+@needs_cross_process_lock
 def test_ids_are_persisted_only_on_explicit_request(graph: Path) -> None:
     index = get_graph_index(graph)
     target = f"{RECORD_JOURNAL}#L11"
@@ -505,6 +513,7 @@ def test_stale_locator_needs_a_revision_and_never_retargets(graph: Path) -> None
     assert read(graph, RECORD_JOURNAL).split("\n")[1] == "- ## 🚫 Δεύτερο συμβάν με έγγραφο"
 
 
+@needs_cross_process_lock
 def test_duplicate_ids_within_one_outline_are_rejected(graph: Path) -> None:
     index = get_graph_index(graph)
     before = tree_digest(graph)
@@ -534,6 +543,7 @@ def test_duplicate_ids_within_one_outline_are_rejected(graph: Path) -> None:
     assert_identities_intact(graph)
 
 
+@needs_cross_process_lock
 def test_same_new_id_from_two_writers_is_caught_at_commit(graph: Path) -> None:
     # Two server processes each validated the id against their own view before either wrote.
     first, second = GraphIndex(graph), GraphIndex(graph)
@@ -597,6 +607,7 @@ def test_result_is_reparsed_and_refused_if_structure_or_identities_differ(
     assert tree_digest(graph) == before
 
 
+@needs_cross_process_lock
 def test_preview_and_apply_generate_the_same_persistent_ids(graph: Path) -> None:
     index = get_graph_index(graph)
     blocks = [
@@ -716,6 +727,7 @@ def test_edit_racing_the_commit_is_detected_under_the_lock(
     assert read(graph, RECORD_JOURNAL) == external
 
 
+@needs_cross_process_lock
 def test_lock_file_is_kept_after_a_write(graph: Path) -> None:
     """Unlinking the lock file would let two later writers lock different inodes."""
     index = get_graph_index(graph)
@@ -733,6 +745,7 @@ def test_lock_file_is_kept_after_a_write(graph: Path) -> None:
 
 
 @pytest.mark.integration
+@needs_cross_process_lock
 def test_three_processes_appending_to_one_file_lose_nothing(graph: Path) -> None:
     labels = [f"Εγγραφή διεργασίας {n}" for n in (1, 2, 3)]
     original = read(graph, RECORD_JOURNAL)
@@ -905,6 +918,7 @@ def test_identical_blocks_are_not_told_apart_by_block_hash(tmp_path: Path) -> No
 
 
 @pytest.mark.integration
+@needs_cross_process_lock
 def test_two_processes_cannot_commit_the_same_new_id_to_different_files(graph: Path) -> None:
     context = multiprocessing.get_context("spawn")
     barrier, results = context.Barrier(2), context.Queue()
@@ -1217,7 +1231,14 @@ def test_id_creating_writes_are_refused_without_reliable_cross_process_locking(
     assert service.graph_overview(get_graph_index(graph))["cross_process_locking"] is False
 
     monkeypatch.delenv("MATRYCA_ALLOW_FLOCK_DEGRADATION")
-    assert service.graph_overview(get_graph_index(graph))["cross_process_locking"] is True
-    assert mutations.append_blocks(get_graph_index(graph), ID_RECORD, with_id, dry_run=False)[
-        "applied"
-    ]
+    overview_revision = revision(graph, RECORD_JOURNAL)
+    # What follows depends on the platform: native Windows has no fcntl.flock at all.
+    reliable = flock_available()
+    overview = service.graph_overview(get_graph_index(graph))
+    assert overview["cross_process_locking"] is reliable
+    final = mutations.append_blocks(get_graph_index(graph), ID_RECORD, with_id, dry_run=False)
+    if reliable:
+        assert final["ok"] and final["applied"], final
+    else:
+        assert code(final) == "id_lock_unavailable"
+        assert revision(graph, RECORD_JOURNAL) == overview_revision
