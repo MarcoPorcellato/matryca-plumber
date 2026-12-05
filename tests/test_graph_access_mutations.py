@@ -1098,3 +1098,126 @@ def test_property_edits_happen_in_place_without_regrouping_lines(tmp_path: Path)
 
 def PROPERTY_AT(line: str) -> bool:  # noqa: N802 - reads as a predicate in the assertion above
     return "::" in line
+
+
+# -- third review: property-name normalisation, locking availability -----------------
+
+
+def test_property_names_compare_the_same_way_for_reads_and_writes(tmp_path: Path) -> None:
+    root = build_graph(tmp_path / "g", {"logseq/config.edn": FILES["logseq/config.edn"]})
+    (root / "pages").mkdir()
+    rel = "pages/ονόματα.md"
+    page = root / rel
+    page.write_bytes(
+        "- Εγγραφή\n  Record_Date:: [[2031/05/01]]\n  ID:: 12345678-1234-4234-8234-123456789abc\n- Άλλη\n".encode()
+    )
+    index = get_graph_index(root)
+
+    for name in ("record-date", "record_date", "RECORD_DATE", " Record-Date "):
+        found = service.query_blocks(index, {"property": {"name": name}})
+        assert [i["lines"]["start"] for i in found["items"]] == [1], name
+    dated = service.query_blocks(
+        index, {"block_date": {"property": "record-date", "on": "2031-05-01"}}
+    )
+    assert dated["total"] == 1
+    assert service.get_block(index, NEW_ID)["block"]["heading"] == "Εγγραφή", "ID:: is the block id"
+    assert service.graph_overview(index)["block_property_keys"] == {"record-date": 1, "id": 1}
+
+    updated = mutations.update_block(
+        index, NEW_ID, set_properties={"record-date": "[[2031/06/01]]"}, dry_run=False
+    )
+    assert updated["ok"] and updated["applied"], updated
+    assert page.read_bytes().decode().split("\n")[:3] == [
+        "- Εγγραφή",
+        "  Record_Date:: [[2031/06/01]]",
+        "  ID:: 12345678-1234-4234-8234-123456789abc",
+    ], "the existing line is updated in its original spelling; no second property appears"
+
+    index = get_graph_index(root)
+    for other_spelling in ("ID", "Id", "id"):
+        assert (
+            code(mutations.update_block(index, NEW_ID, set_properties={other_spelling: NEW_ID}))
+            == "invalid_property"
+        )
+        assert (
+            code(mutations.update_block(index, NEW_ID, remove_properties=[other_spelling]))
+            == "invalid_property"
+        )
+    twice = [{"text": "x", "properties": {"record_date": "a", "record-date": "b"}}]
+    assert code(mutations.append_blocks(index, NEW_ID, twice)) == "invalid_property"
+    assert (
+        code(mutations.create_page(index, title="Νέα", properties={"ID": NEW_ID}))
+        == "invalid_property"
+    )
+    assert (
+        code(mutations.append_blocks(index, rel, [{"text": "x", "properties": {"ID": NEW_ID}}]))
+        == "invalid_property"
+    ), "an id in any spelling must still be unique"
+
+    removed = mutations.update_block(
+        index, NEW_ID, remove_properties=["record-date"], dry_run=False
+    )
+    assert removed["ok"] and removed["removed_properties"] == ["record-date"]
+    assert (
+        page.read_bytes().decode()
+        == "- Εγγραφή\n  ID:: 12345678-1234-4234-8234-123456789abc\n- Άλλη\n"
+    )
+    assert_identities_intact(root)
+
+
+def test_id_creating_writes_are_refused_without_reliable_cross_process_locking(
+    graph: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index = get_graph_index(graph)
+    before = tree_digest(graph)
+    with_id = [{"text": "Με ταυτότητα", "properties": {"id": NEW_ID}}]
+    locator_sha = revision(graph, RECORD_JOURNAL)
+
+    def attempts() -> list[dict[str, Any]]:
+        return [
+            mutations.append_blocks(index, ID_RECORD, with_id, dry_run=False),
+            mutations.append_blocks(
+                index, ID_RECORD, [{"text": "x", "persist_id": True}], dry_run=False
+            ),
+            mutations.create_page(index, title="Νέα σελίδα", blocks=with_id, dry_run=False),
+            mutations.update_block(
+                index,
+                f"{RECORD_JOURNAL}#L11",
+                persist_id=True,
+                expected_sha256=locator_sha,
+                dry_run=False,
+            ),
+        ]
+
+    # No fcntl.flock, as on native Windows: the lock helper would only coordinate in-process.
+    monkeypatch.setattr(mutations, "flock_available", lambda: False)
+    assert not mutations.cross_process_locking_reliable()
+    for result in attempts():
+        assert code(result) == "id_lock_unavailable", result
+    assert tree_digest(graph) == before
+    preview = mutations.append_blocks(index, ID_RECORD, with_id)
+    assert (
+        preview["ok"]
+        and preview["dry_run"]
+        and "no reliable cross-process file lock" in preview["warning"]
+    )
+    assert tree_digest(graph) == before
+    monkeypatch.undo()
+
+    # Degraded locking explicitly allowed: flock failures would be ignored, so same refusal.
+    monkeypatch.delenv("MATRYCA_READ_ONLY", raising=False)
+    monkeypatch.setenv("MATRYCA_ALLOW_FLOCK_DEGRADATION", "true")
+    for result in attempts():
+        assert code(result) == "id_lock_unavailable", result
+    assert tree_digest(graph) == before
+    without_id = mutations.append_blocks(
+        index, ID_RECORD, [{"text": "Χωρίς ταυτότητα"}], dry_run=False
+    )
+    assert without_id["ok"] and without_id["applied"], "writes that add no id are unaffected"
+    assert service.graph_overview(get_graph_index(graph))["cross_process_locking"] is False
+
+    monkeypatch.delenv("MATRYCA_ALLOW_FLOCK_DEGRADATION")
+    assert service.graph_overview(get_graph_index(graph))["cross_process_locking"] is True
+    assert mutations.append_blocks(get_graph_index(graph), ID_RECORD, with_id, dry_run=False)[
+        "applied"
+    ]
