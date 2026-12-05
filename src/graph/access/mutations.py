@@ -52,7 +52,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from ...utils.platform_lock import cross_process_sidecar_lock
+from ...utils.platform_lock import (
+    cross_process_sidecar_lock,
+    flock_available,
+    flock_degradation_allowed,
+)
 from ..markdown_blocks import OCCConflictError, atomic_write_bytes
 from ..page_write_lock import page_rmw_lock
 from ..path_sandbox import PathTraversalSecurityError, assert_path_within_graph
@@ -67,6 +71,7 @@ from .model import (
     BlockRecord,
     DocumentRecord,
     parse_block_ref,
+    property_key,
 )
 from .query import QueryError, describe_document, parse_iso_date
 from .service import error, ok
@@ -324,6 +329,23 @@ class _Ids:
                 return candidate
 
 
+_ID_LOCK_MESSAGE = (
+    "this platform or configuration has no reliable cross-process file lock (no fcntl.flock, "
+    "or MATRYCA_ALLOW_FLOCK_DEGRADATION is on), so two server processes could add the same "
+    "block id to different files; writes that introduce ids are refused"
+)
+
+
+def cross_process_locking_reliable() -> bool:
+    """Whether a file lock taken here really excludes other processes.
+
+    The upstream lock helper quietly falls back to in-process coordination when
+    ``fcntl.flock`` is missing (native Windows) or when degradation is allowed. That is
+    not enough to keep new block ids unique across server processes.
+    """
+    return flock_available() and not flock_degradation_allowed()
+
+
 _ID_THREAD_LOCKS: dict[str, threading.Lock] = {}
 _ID_THREAD_LOCKS_GUARD = threading.Lock()
 
@@ -494,6 +516,8 @@ def _commit(index: GraphIndex, change: _Change, dry_run: bool) -> dict[str, Any]
         "read_only": is_graph_read_only(),
         **change.extra,
     }
+    if change.new_ids and not cross_process_locking_reliable():
+        result["warning"] = _ID_LOCK_MESSAGE
     if unchanged:
         result["no_change"] = True
         return ok(**result)
@@ -509,6 +533,10 @@ def _commit(index: GraphIndex, change: _Change, dry_run: bool) -> dict[str, Any]
         return error("graph_read_only", str(exc), operation=change.operation, path=rel_path)
 
     path = _safe_path(index, rel_path)
+    if change.new_ids and not cross_process_locking_reliable():
+        return error(
+            "id_lock_unavailable", _ID_LOCK_MESSAGE, operation=change.operation, path=rel_path
+        )
     try:
         with ExitStack() as locks:
             # Lock order is fixed (graph id lock, then page lock) so writers cannot deadlock.
@@ -595,9 +623,9 @@ def _validate_properties(props: Any, where: str) -> list[tuple[str, str]]:
     for key, value in props.items():
         if not isinstance(key, str) or not _PROPERTY_KEY.match(key):
             raise MutationError("invalid_property", f"{where}: bad property name {key!r}")
-        if key.lower() in seen:
+        if property_key(key) in seen:
             raise MutationError("invalid_property", f"{where}: property {key!r} is given twice")
-        seen.add(key.lower())
+        seen.add(property_key(key))
         if not isinstance(value, str | int | float) or isinstance(value, bool):
             raise MutationError(
                 "invalid_property", f"{where}: value of {key!r} must be text or a number"
@@ -641,9 +669,9 @@ def _serialize(
         text_lines = _validate_text(node.get("text"), where)
         props = _validate_properties(node.get("properties"), where)
         for slot, (key, value) in enumerate(props):
-            if key.lower() == "id":
+            if property_key(key) == "id":
                 props[slot] = (key, ids.claim(value, where))
-        if node.get("persist_id") is True and not any(k.lower() == "id" for k, _ in props):
+        if node.get("persist_id") is True and not any(property_key(k) == "id" for k, _ in props):
             props.append(("id", ids.mint()))
         own = [f"{indent}- {text_lines[0]}"]
         own += [f"{indent}  {key}:: {value}" for key, value in props]
@@ -743,7 +771,7 @@ def create_page(
         if _safe_path(index, rel).exists():
             raise MutationError("already_exists", f"a file already exists at {rel}", path=rel)
         page_props = _validate_properties(properties, "properties")
-        if any(key.lower() == "id" for key, _value in page_props):
+        if any(property_key(key) == "id" for key, _value in page_props):
             raise MutationError("invalid_property", "a page-level id:: is not supported")
         ids = _Ids(index, f"{rel}:new")
         lines = [f"{key}:: {value}" for key, value in page_props]
@@ -900,7 +928,7 @@ def update_block(
         items: list[tuple[str, int | str]] = [("first", start)]
         for position in range(start + 1, block.line_end):
             prop = prop_at.get(position)
-            items.append((f"prop:{prop.key.lower()}" if prop else "body", position))
+            items.append((f"prop:{property_key(prop.key)}" if prop else "body", position))
 
         if text is not None:
             new_text = _validate_text(text, "text")
@@ -922,22 +950,25 @@ def update_block(
         for key in remove_properties or []:
             if not isinstance(key, str):
                 raise MutationError("invalid_property", "remove_properties must be a list of names")
-            if key.lower() == "id":
+            if property_key(key) == "id":
                 raise MutationError(
                     "invalid_property", "removing id:: would break block references"
                 )
-            kept = [item for item in items if item[0] != f"prop:{key.lower()}"]
+            kept = [item for item in items if item[0] != f"prop:{property_key(key)}"]
             if len(kept) != len(items):
                 removed.append(key)
             items = kept
-        spelled = {p.key.lower(): p.key for p in block.properties}
+        spelled = {property_key(p.key): p.key for p in block.properties}
         for key, value in _validate_properties(set_properties, "set_properties"):
-            if key.lower() == "id":
+            if property_key(key) == "id":
                 raise MutationError("invalid_property", "use persist_id to add an id::")
-            role = f"prop:{key.lower()}"
+            role = f"prop:{property_key(key)}"
             slot = next((i for i, item in enumerate(items) if item[0] == role), None)
             if slot is not None:
-                items[slot] = (role, f"{continuation}{spelled.get(key.lower(), key)}:: {value}")
+                items[slot] = (
+                    role,
+                    f"{continuation}{spelled.get(property_key(key), key)}:: {value}",
+                )
             else:
                 items.insert(after_last_property(), (role, f"{continuation}{key}:: {value}"))
         ids = _Ids(index, f"{loaded.rel_path}:{loaded.sha256}:{block.line_start}")
@@ -1065,6 +1096,7 @@ def move_block(
 __all__ = [
     "GRAPH_ID_LOCK_NAME",
     "MutationError",
+    "cross_process_locking_reliable",
     "append_blocks",
     "create_page",
     "move_block",
