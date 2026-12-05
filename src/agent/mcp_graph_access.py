@@ -54,11 +54,12 @@ _OUTLINE = (
 _DRY_RUN = "true (default) returns the exact diff without writing; false applies it."
 _EXPECTED_BLOCK = (
     "sha256 of the target block as you last read it (the block's own 'sha256' field); a mismatch "
-    "is reported as conflict_modified. Accepted instead of expected_sha256 for a locator."
+    "is reported as conflict_modified. An extra precondition only: it never replaces "
+    "expected_sha256 for a locator, because blocks with the same text share this hash."
 )
 _EXPECTED = (
     "document.sha256 of the file as you last read it. Required when a block is addressed by a "
-    "locator (unless expected_block_sha256 is given). If the file has changed since, nothing is written "
+    "locator, in any written form. If the file has changed since, nothing is written "
     "and the error code is conflict_modified."
 )
 

@@ -5,23 +5,28 @@ Every mutation follows one path:
 1. Read the file's bytes (stat before and after, so a write in progress is
    noticed) and parse exactly those bytes.
 2. Splice line segments for the requested change. Untouched lines keep their
-   bytes, including their own line terminators; nothing is reserialized.
-3. Parse the proposed result and check it: it must parse, hold exactly the old
-   block identities plus the declared new ones, and have the expected number
-   of blocks. A change that would do anything else is refused.
+   bytes and their position; nothing is reserialized or regrouped.
+3. Work out the block tree the result *should* have (every block's depth and
+   own lines, in order), parse the proposed bytes, and require the two to be
+   equal. The result must also hold exactly the old block ids plus the
+   declared new ones. Anything else is refused.
 4. Return a unified diff. With ``dry_run`` (the default) nothing else happens.
-5. Otherwise check the read-only policy, take Matryca's per-file lock, read the
-   file again the same stat-guarded way, require the bytes from step 1, and
-   commit through ``atomic_write_bytes`` with the mtime captured *before* that
-   read as its baseline.
+5. Otherwise check the read-only policy, take the locks, read the file again
+   the same stat-guarded way, require the bytes from step 1, and commit
+   through ``atomic_write_bytes`` with the mtime captured *before* that read
+   as its baseline.
 
 Identity rules:
 
+* Block references are parsed once (``parse_block_ref``); validation and
+  resolution use the same canonical form.
 * A block addressed by a line locator (``path#Lline``) must come with the
-  revision it was read at (``expected_sha256`` or ``expected_block_sha256``).
-  Locators carry no version, so without a revision an edit above the block
-  would silently retarget the call.
+  sha256 of the *document* it was read from. A block's own hash is not
+  enough: two blocks with the same text hash the same, so after a reorder a
+  locator plus a block hash can name the wrong one.
 * Explicit ``id`` values must be unique across the graph and within the call.
+  Commits that introduce ids are serialised across processes by a graph-wide
+  lock, so two servers cannot add the same id to two files at once.
 * Generated ids are derived from the file revision and position, so a preview
   and the write that follows it produce the same bytes.
 
@@ -38,12 +43,16 @@ import os
 import re
 import stat as stat_module
 import tempfile
+import threading
 import uuid as uuid_module
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+from ...utils.platform_lock import cross_process_sidecar_lock
 from ..markdown_blocks import OCCConflictError, atomic_write_bytes
 from ..page_write_lock import page_rmw_lock
 from ..path_sandbox import PathTraversalSecurityError, assert_path_within_graph
@@ -51,7 +60,14 @@ from ..post_write import emit_page_written
 from ..safety.write_policy import GraphReadOnlyError, ensure_graph_write_allowed, is_graph_read_only
 from .index import GraphIndex, build_document
 from .layout import PageKind
-from .model import BULLET_LINE, LOCATOR, PROPERTY_LINE, UUID_TEXT, BlockRecord, DocumentRecord
+from .model import (
+    BULLET_LINE,
+    PROPERTY_LINE,
+    UUID_TEXT,
+    BlockRecord,
+    DocumentRecord,
+    parse_block_ref,
+)
 from .query import QueryError, describe_document, parse_iso_date
 from .service import error, ok
 
@@ -59,6 +75,7 @@ MAX_OUTLINE_NODES = 200
 MAX_OUTLINE_DEPTH = 8
 MAX_TEXT_CHARS = 20_000
 MAX_DIFF_CHARS = 12_000
+GRAPH_ID_LOCK_NAME = ".matryca-graph-ids.lock"
 _PROPERTY_KEY = re.compile(r"^[A-Za-z0-9Ͱ-Ͽἀ-῿][\w.\-]*$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _HEADING_LINE = re.compile(r"^[ \t]*#{1,6}[ \t]")
@@ -67,6 +84,8 @@ _BOM = b"\xef\xbb\xbf"
 _CREATING_TIERS = ("path", "title", "title_casefold", "alias", "journal_date")
 
 StatKey = tuple[int, int, int]
+# A document's block tree in order: each block's depth and its own lines, stripped.
+Shape = list[tuple[int, tuple[str, ...]]]
 
 
 class MutationError(Exception):
@@ -124,6 +143,17 @@ def _terminator(segment: bytes) -> bytes:
     if segment.endswith(b"\r\n"):
         return b"\r\n"
     return b"\n" if segment.endswith(b"\n") else b""
+
+
+def _strip_lines(lines: list[str]) -> tuple[str, ...]:
+    return tuple(line.strip() for line in lines)
+
+
+def _shape(doc: DocumentRecord) -> Shape:
+    return [
+        (block.depth, _strip_lines(doc.lines[block.line_start - 1 : block.line_end]))
+        for block in doc.blocks
+    ]
 
 
 @dataclass
@@ -216,18 +246,18 @@ def _check_expected(loaded: LoadedFile, expected_sha256: str | None) -> None:
 
 
 def _is_locator(ref: str) -> bool:
-    return LOCATOR.match(ref.strip()) is not None
+    return parse_block_ref(ref)[0] == "locator"
 
 
-def _require_revision(ref: str, what: str, *revisions: str | None) -> None:
-    """A line locator is only trustworthy together with the revision it was read at."""
-    if _is_locator(ref) and not any(r and r.strip() for r in revisions):
+def _require_revision(ref: str, what: str, expected_sha256: str | None) -> None:
+    """A line locator is only trustworthy together with the document revision it came from."""
+    if _is_locator(ref) and not (expected_sha256 and expected_sha256.strip()):
         raise MutationError(
             "revision_required",
             f"{what} is addressed by a line locator, which points at a different block once "
-            "lines above it change. Pass the sha256 from the read that returned the locator "
-            "(document.sha256 as expected_sha256, or the block's sha256 as "
-            "expected_block_sha256), or address the block by its persisted id.",
+            "the file is edited. Pass expected_sha256: the document.sha256 from the read that "
+            "returned the locator. A block's own sha256 is not accepted in its place, because "
+            "blocks with the same text share it. Or address the block by its persisted id.",
         )
 
 
@@ -294,6 +324,33 @@ class _Ids:
                 return candidate
 
 
+_ID_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_ID_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _graph_id_lock(index: GraphIndex) -> Iterator[None]:
+    """Serialise, across threads and processes, every commit that introduces block ids.
+
+    The per-file lock cannot do this: two servers writing the same new id into two
+    different files hold two different file locks. This lock is one file at the graph
+    root, taken before any page lock, so the uniqueness check and the write that
+    follows it are atomic with respect to every other id-introducing commit.
+    """
+    key = str(index.root)
+    with _ID_THREAD_LOCKS_GUARD:
+        thread_lock = _ID_THREAD_LOCKS.setdefault(key, threading.Lock())
+    with (
+        thread_lock,
+        cross_process_sidecar_lock(
+            index.root / GRAPH_ID_LOCK_NAME,
+            depth_key=f"graph-ids:{key}",
+            unavailable_label="graph id lock",
+        ),
+    ):
+        yield
+
+
 # -- verification and commit -------------------------------------------------------
 
 
@@ -308,9 +365,16 @@ def _verify_result(
     before: DocumentRecord | None,
     after: bytes,
     new_ids: list[str],
-    block_delta: int | None,
+    expected_shape: Shape | None,
 ) -> None:
-    """Refuse a result whose structure or identities differ from what was requested."""
+    """Refuse a result whose block tree or identities differ from what was requested.
+
+    ``expected_shape`` lists every block the result must contain, in order, with its
+    depth and own lines. Depths in document order determine every parent-child link,
+    and own lines include property lines, so equality proves that new blocks sit under
+    the intended parent, that a moved subtree arrived where asked, and that no existing
+    block lost, gained or exchanged lines or children.
+    """
     result = build_document(index.layout, rel_path, kind, after, 0)
     if result.parse_error:
         raise MutationError(
@@ -330,13 +394,24 @@ def _verify_result(
             "result_validation_failed",
             "the result would add, drop or change block ids beyond what was requested",
         )
-    if block_delta is not None:
-        expected = (len(before.blocks) if before else 0) + block_delta
-        if len(result.blocks) != expected:
-            raise MutationError(
-                "result_validation_failed",
-                f"the result would have {len(result.blocks)} blocks where {expected} were expected",
-            )
+    if expected_shape is None:
+        return
+    actual = _shape(result)
+    if actual != expected_shape:
+        position = next(
+            (
+                i
+                for i, pair in enumerate(zip(actual, expected_shape, strict=False))
+                if pair[0] != pair[1]
+            ),
+            min(len(actual), len(expected_shape)),
+        )
+        raise MutationError(
+            "result_validation_failed",
+            "the result's block tree would differ from the requested change "
+            f"(first difference at block {position + 1}; {len(actual)} blocks where "
+            f"{len(expected_shape)} were expected)",
+        )
 
 
 def _diff(rel_path: str, before: bytes, after: bytes) -> tuple[str, bool]:
@@ -387,7 +462,7 @@ class _Change:
     after: bytes
     extra: dict[str, Any]
     new_ids: list[str]
-    block_delta: int | None
+    expected_shape: Shape | None
 
 
 def _commit(index: GraphIndex, change: _Change, dry_run: bool) -> dict[str, Any]:
@@ -403,7 +478,7 @@ def _commit(index: GraphIndex, change: _Change, dry_run: bool) -> dict[str, Any]
             loaded.doc if loaded else None,
             after,
             change.new_ids,
-            change.block_delta,
+            change.expected_shape,
         )
     diff, diff_truncated = _diff(rel_path, before or b"", after)
     result: dict[str, Any] = {
@@ -435,12 +510,16 @@ def _commit(index: GraphIndex, change: _Change, dry_run: bool) -> dict[str, Any]
 
     path = _safe_path(index, rel_path)
     try:
-        # The lock file page_rmw_lock leaves beside the page is deliberately not removed:
-        # unlinking it would let a waiting process and a newcomer lock different inodes.
-        with page_rmw_lock(path):
+        with ExitStack() as locks:
+            # Lock order is fixed (graph id lock, then page lock) so writers cannot deadlock.
+            # Neither lock file is removed afterwards: unlinking one would let a waiting
+            # process and a newcomer lock different inodes.
+            if change.new_ids:
+                locks.enter_context(_graph_id_lock(index))
+            locks.enter_context(page_rmw_lock(path))
             index.refresh()
             for new_id in change.new_ids:
-                if any(h.doc.rel_path != rel_path for h in index.blocks_with_id(new_id)):
+                if index.blocks_with_id(new_id):
                     return error(
                         "id_conflict", f"id {new_id} now belongs to another block", path=rel_path
                     )
@@ -532,8 +611,13 @@ def _validate_properties(props: Any, where: str) -> list[tuple[str, str]]:
 
 @dataclass
 class _Outline:
+    """Serialized blocks: flat lines to write, and each block's relative depth and lines."""
+
     lines: list[str] = field(default_factory=list)
-    nodes: int = 0
+    blocks: list[tuple[int, list[str]]] = field(default_factory=list)
+
+    def shape(self, base_depth: int) -> Shape:
+        return [(base_depth + depth, _strip_lines(lines)) for depth, lines in self.blocks]
 
 
 def _serialize(
@@ -550,8 +634,7 @@ def _serialize(
         unknown = sorted(set(node) - {"text", "properties", "children", "persist_id"})
         if unknown:
             raise MutationError("invalid_block", f"{where}: unknown key(s) {unknown}")
-        outline.nodes += 1
-        if outline.nodes > MAX_OUTLINE_NODES:
+        if len(outline.blocks) >= MAX_OUTLINE_NODES:
             raise MutationError(
                 "invalid_block", f"more than {MAX_OUTLINE_NODES} blocks in one call"
             )
@@ -562,9 +645,11 @@ def _serialize(
                 props[slot] = (key, ids.claim(value, where))
         if node.get("persist_id") is True and not any(k.lower() == "id" for k, _ in props):
             props.append(("id", ids.mint()))
-        outline.lines.append(f"{indent}- {text_lines[0]}")
-        outline.lines += [f"{indent}  {key}:: {value}" for key, value in props]
-        outline.lines += [f"{indent}  {extra}".rstrip() for extra in text_lines[1:]]
+        own = [f"{indent}- {text_lines[0]}"]
+        own += [f"{indent}  {key}:: {value}" for key, value in props]
+        own += [f"{indent}  {extra}".rstrip() for extra in text_lines[1:]]
+        outline.lines += own
+        outline.blocks.append((depth, own))
         if node.get("children"):
             _serialize(node["children"], indent + unit, unit, depth + 1, ids, outline)
     return outline
@@ -591,6 +676,11 @@ def _child_indent(doc: DocumentRecord, parent: BlockRecord) -> str:
     if parent.children:
         return _leading(doc.lines[doc.blocks[parent.children[0]].line_start - 1])
     return _leading(doc.lines[parent.line_start - 1]) + _indent_unit(doc)
+
+
+def _subtree_end_index(doc: DocumentRecord, block: BlockRecord) -> int:
+    """Index (in ``doc.blocks``) just past ``block`` and all its descendants."""
+    return block.index + 1 + len(doc.descendants(block))
 
 
 # -- operations ------------------------------------------------------------------
@@ -659,17 +749,17 @@ def create_page(
         lines = [f"{key}:: {value}" for key, value in page_props]
         if lines:
             lines.append("")
-        delta: int | None = 0
+        expected: Shape | None = []
         if blocks:
             outline = _serialize(blocks, "", "\t", 0, ids, _Outline())
             lines += outline.lines
-            delta = outline.nodes
+            expected = outline.shape(0)
         elif not lines:
             lines.append("-")
-            delta = None
+            expected = None
         data = ("\n".join(lines) + "\n").encode("utf-8")
         extra = {"persisted_ids": list(ids.new)}
-        change = _Change("create_page", rel, kind, None, data, extra, ids.new, delta)
+        change = _Change("create_page", rel, kind, None, data, extra, ids.new, expected)
         return _commit(index, change, dry_run)
 
     return _run(work)
@@ -691,7 +781,7 @@ def append_blocks(
             raise MutationError(
                 "invalid_parameter", "target must be a block ref or a page/journal ref"
             )
-        _require_revision(target, "the target block", expected_sha256, expected_block_sha256)
+        _require_revision(target, "the target block", expected_sha256)
         handle, _code = index.resolve_block(target)
         if handle is not None:
             loaded, parent = _find_block(index, target, expected_sha256, expected_block_sha256)
@@ -702,6 +792,8 @@ def append_blocks(
                     path=loaded.rel_path,
                 )
             position = parent.subtree_end
+            block_position = _subtree_end_index(loaded.doc, parent)
+            base_depth = parent.depth + 1
             ids = _Ids(index, f"{loaded.rel_path}:{loaded.sha256}:{position}")
             indent, unit = _child_indent(loaded.doc, parent), _indent_unit(loaded.doc)
             outline = _serialize(blocks, indent, unit, 0, ids, _Outline())
@@ -737,17 +829,25 @@ def append_blocks(
                     "new_block_lines": {"start": 1, "end": len(outline.lines)},
                 }
                 new_journal = _Change(
-                    "append_blocks", rel, "journal", None, data, created, ids.new, outline.nodes
+                    "append_blocks", rel, "journal", None, data, created, ids.new, outline.shape(0)
                 )
                 return _commit(index, new_journal, dry_run)
             loaded = _load(index, doc.rel_path)
             _check_expected(loaded, expected_sha256)
             position = len(loaded.segments)
+            block_position = len(loaded.doc.blocks)
+            base_depth = 0
             ids = _Ids(index, f"{loaded.rel_path}:{loaded.sha256}:{position}")
             outline = _serialize(blocks, "", _indent_unit(loaded.doc), 0, ids, _Outline())
             extra = {"parent": None}
         fresh = [loaded.encode(line, position) for line in outline.lines]
         after = loaded.assemble([*loaded.segments[:position], *fresh, *loaded.segments[position:]])
+        old_shape = _shape(loaded.doc)
+        expected = [
+            *old_shape[:block_position],
+            *outline.shape(base_depth),
+            *old_shape[block_position:],
+        ]
         extra.update(
             {
                 "persisted_ids": list(ids.new),
@@ -755,14 +855,7 @@ def append_blocks(
             }
         )
         change = _Change(
-            "append_blocks",
-            loaded.rel_path,
-            loaded.kind,
-            loaded,
-            after,
-            extra,
-            ids.new,
-            outline.nodes,
+            "append_blocks", loaded.rel_path, loaded.kind, loaded, after, extra, ids.new, expected
         )
         return _commit(index, change, dry_run)
 
@@ -780,10 +873,15 @@ def update_block(
     expected_sha256: str | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Change one block's text and/or properties; its children are untouched."""
+    """Change one block's text and/or properties; its children are untouched.
+
+    Lines are edited where they stand. A property is replaced or removed at its own
+    position and a new one goes after the last existing property (or after the first
+    line), so a block whose properties and text are interleaved keeps that order.
+    """
 
     def work() -> dict[str, Any]:
-        _require_revision(ref, "the block", expected_sha256, expected_block_sha256)
+        _require_revision(ref, "the block", expected_sha256)
         loaded, block = _find_block(index, ref, expected_sha256, expected_block_sha256)
         doc = loaded.doc
         if text is None and not set_properties and not remove_properties and not persist_id:
@@ -794,23 +892,32 @@ def update_block(
         bullet = BULLET_LINE.match(first_line) if block.bulleted else None
         marker = first_line[len(base) : bullet.end()] if bullet else ""
         continuation = base + ("  " if block.bulleted else "")
-        prop_lines = {p.line for p in block.properties}
-        body_numbers = [
-            n for n in range(block.line_start + 1, block.line_end + 1) if n not in prop_lines
-        ]
-        props_first = bool(prop_lines) and (
-            not body_numbers or min(prop_lines) == block.line_start + 1
-        )
+        prop_at = {p.line - 1: p for p in block.properties}
 
-        # Each entry is an untouched line (an int: its original bytes are reused) or new text.
-        first: int | str = start
-        body: list[int | str] = [n - 1 for n in body_numbers]
+        # The block's own lines in order. Each is (role, content): content is an int (the
+        # original line, reused byte for byte) or a str (new text). Roles: "first",
+        # "body", or "prop:<lowercased key>".
+        items: list[tuple[str, int | str]] = [("first", start)]
+        for position in range(start + 1, block.line_end):
+            prop = prop_at.get(position)
+            items.append((f"prop:{prop.key.lower()}" if prop else "body", position))
+
         if text is not None:
             new_text = _validate_text(text, "text")
-            first = f"{base}{marker}{new_text[0]}"
-            body = [f"{continuation}{extra}".rstrip() for extra in new_text[1:]]
+            first_body = next((i for i, item in enumerate(items) if item[0] == "body"), None)
+            items = [item for item in items if item[0] != "body"]
+            items[0] = ("first", f"{base}{marker}{new_text[0]}")
+            insert_at = first_body if first_body is not None else len(items)
+            items[insert_at:insert_at] = [
+                ("body", f"{continuation}{extra}".rstrip()) for extra in new_text[1:]
+            ]
 
-        props: list[tuple[str, int | str]] = [(p.key, p.line - 1) for p in block.properties]
+        def after_last_property() -> int:
+            last = max(
+                (i for i, item in enumerate(items) if item[0].startswith("prop:")), default=0
+            )
+            return last + 1
+
         removed: list[str] = []
         for key in remove_properties or []:
             if not isinstance(key, str):
@@ -819,36 +926,36 @@ def update_block(
                 raise MutationError(
                     "invalid_property", "removing id:: would break block references"
                 )
-            kept = [p for p in props if p[0].lower() != key.lower()]
-            if len(kept) != len(props):
+            kept = [item for item in items if item[0] != f"prop:{key.lower()}"]
+            if len(kept) != len(items):
                 removed.append(key)
-            props = kept
+            items = kept
+        spelled = {p.key.lower(): p.key for p in block.properties}
         for key, value in _validate_properties(set_properties, "set_properties"):
             if key.lower() == "id":
                 raise MutationError("invalid_property", "use persist_id to add an id::")
-            for slot, existing in enumerate(props):
-                if existing[0].lower() == key.lower():
-                    props[slot] = (existing[0], f"{continuation}{existing[0]}:: {value}")
-                    break
+            role = f"prop:{key.lower()}"
+            slot = next((i for i, item in enumerate(items) if item[0] == role), None)
+            if slot is not None:
+                items[slot] = (role, f"{continuation}{spelled.get(key.lower(), key)}:: {value}")
             else:
-                props.append((key, f"{continuation}{key}:: {value}"))
+                items.insert(after_last_property(), (role, f"{continuation}{key}:: {value}"))
         ids = _Ids(index, f"{loaded.rel_path}:{loaded.sha256}:{block.line_start}")
         new_id: str | None = block.persisted_id if persist_id else None
         if persist_id and not block.persisted_id:
             new_id = ids.mint()
-            props.append(("id", f"{continuation}id:: {new_id}"))
+            items.insert(after_last_property(), ("prop:id", f"{continuation}id:: {new_id}"))
 
-        rendered: list[int | str] = [entry for _key, entry in props]
-        ordered = (
-            [first, *rendered, *body] if props_first or not body else [first, *body, *rendered]
-        )
         replacement = [
-            loaded.segments[item] if isinstance(item, int) else loaded.encode(item, start)
-            for item in ordered
+            loaded.segments[content] if isinstance(content, int) else loaded.encode(content, start)
+            for _role, content in items
         ]
         after = loaded.assemble(
             [*loaded.segments[:start], *replacement, *loaded.segments[block.line_end :]]
         )
+        new_own = [doc.lines[c] if isinstance(c, int) else c for _role, c in items]
+        expected = _shape(doc)
+        expected[block.index] = (block.depth, _strip_lines(new_own))
         extra = {
             "block": block.persisted_id or block.locator,
             "persisted_id": new_id,
@@ -856,7 +963,7 @@ def update_block(
             "block_sha256_before": doc.block_sha256(block),
         }
         change = _Change(
-            "update_block", loaded.rel_path, loaded.kind, loaded, after, extra, ids.new, 0
+            "update_block", loaded.rel_path, loaded.kind, loaded, after, extra, ids.new, expected
         )
         return _commit(index, change, dry_run)
 
@@ -878,7 +985,7 @@ def move_block(
     """
 
     def work() -> dict[str, Any]:
-        _require_revision(ref, "the block to move", expected_sha256, expected_block_sha256)
+        _require_revision(ref, "the block to move", expected_sha256)
         if new_parent:
             _require_revision(new_parent, "the new parent", expected_sha256)
         loaded, block = _find_block(index, ref, expected_sha256, expected_block_sha256)
@@ -886,6 +993,7 @@ def move_block(
         if not block.bulleted:
             raise MutationError("unsupported_move", "an unbulleted first block cannot be moved")
         first, last = block.line_start - 1, block.subtree_end  # segment slice [first, last)
+        block_first, block_last = block.index, _subtree_end_index(doc, block)
         old_base = _leading(doc.lines[first])
         if new_parent:
             target_handle, code = index.resolve_block(new_parent)
@@ -901,14 +1009,17 @@ def move_block(
                 raise MutationError(
                     "unbulleted_block_has_no_children", "the new parent has no bullet"
                 )
-            members = {block.index, *(d.index for d in doc.descendants(block))}
-            if parent.index in members:
+            if block_first <= parent.index < block_last:
                 raise MutationError("unsupported_move", "a block cannot move under itself")
             new_base = _child_indent(doc, parent)
+            new_depth = parent.depth + 1
             insert_at = parent.subtree_end
+            block_insert = _subtree_end_index(doc, parent)
         else:
             new_base = ""
+            new_depth = 0
             insert_at = len(loaded.segments)
+            block_insert = len(doc.blocks)
         moved: list[bytes] = []
         for position in range(first, last):
             line = doc.lines[position]
@@ -921,6 +1032,20 @@ def move_block(
         else:
             del segments[first:last]
             segments[insert_at:insert_at] = moved
+
+        # The same move, expressed on the block tree, is what the result must parse to.
+        old_shape = _shape(doc)
+        travelling = [
+            (new_depth + depth - block.depth, lines)
+            for depth, lines in old_shape[block_first:block_last]
+        ]
+        remaining = old_shape[:block_first] + old_shape[block_last:]
+        landing = (
+            block_insert - (block_last - block_first)
+            if block_first < block_insert
+            else block_insert
+        )
+        expected = [*remaining[:landing], *travelling, *remaining[landing:]]
         extra = {"block": block.persisted_id or block.locator, "moved_lines": len(moved)}
         change = _Change(
             "move_block",
@@ -930,11 +1055,18 @@ def move_block(
             loaded.assemble(segments),
             extra,
             [],
-            0,
+            expected,
         )
         return _commit(index, change, dry_run)
 
     return _run(work)
 
 
-__all__ = ["MutationError", "append_blocks", "create_page", "move_block", "update_block"]
+__all__ = [
+    "GRAPH_ID_LOCK_NAME",
+    "MutationError",
+    "append_blocks",
+    "create_page",
+    "move_block",
+    "update_block",
+]
