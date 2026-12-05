@@ -86,10 +86,25 @@ the commit baseline, a byte-for-byte recheck under the lock, caller-supplied
 revisions, and a re-parse of the proposed result that must show exactly the
 requested structure and identities.
 
-**Locators are bound to a revision.** A `path#Lline` locator has no version.
-Any mutation that uses one must pass the document or block hash from the read
-that produced it, so an edit above the block yields `conflict_modified`
-instead of retargeting the call. Persisted ids need no revision.
+**Locators are bound to a document revision.** A `path#Lline` locator has no
+version. Any mutation that uses one must pass the document hash from the read
+that produced it, so an edit yields `conflict_modified` instead of retargeting
+the call. A block's own hash is only an extra check: blocks with identical
+text share it, so it cannot tell two template-made blocks apart after a
+reorder. Persisted ids need no revision. References are parsed in one place
+(`parse_block_ref`), so `((path#L10))` and `path#L10` are held to the same
+rule.
+
+**Results are checked against the tree they should have.** Each operation
+computes the block tree its change must produce (depth and own lines of every
+block, in order) and the proposed bytes are parsed and compared with it before
+any write. Depths in document order fix every parent-child link, so this
+proves placement and non-interference rather than only counting blocks.
+
+**New ids are serialised across processes.** A commit that introduces ids
+takes one graph-wide lock before the per-file lock and rechecks uniqueness
+inside it. The per-file lock alone cannot stop two servers adding the same id
+to two different files.
 
 **Identity resolution is strict first.** Page names resolve by exact path,
 exact title, case-insensitive title, alias, and only then accent-insensitive
@@ -136,11 +151,20 @@ Verified by tests in this repository:
   the byte check and the mtime capture, under the lock, and just before the
   rename (`test_scenario_g_*`, `test_external_save_*`,
   `test_edit_racing_the_commit_*`).
-- A stale locator cannot retarget a mutation
-  (`test_stale_locator_needs_a_revision_and_never_retargets`).
-- Duplicate ids are refused within one call and across two writers; property
-  lines cannot be injected through multi-line text; a result that does not
-  re-parse to the requested structure is refused.
+- A stale locator cannot retarget a mutation, in plain or `(( ))` form, and a
+  matching block hash does not stand in for the document revision
+  (`test_stale_locator_*`, `test_wrapped_or_padded_locators_*`,
+  `test_identical_blocks_are_not_told_apart_by_block_hash`).
+- Duplicate ids are refused within one call, across two writers in sequence,
+  and across two processes racing to commit to different files
+  (`test_two_processes_cannot_commit_the_same_new_id_to_different_files`).
+- Property lines cannot be injected through multi-line text. A result whose
+  block tree differs from the requested change is refused: a move that would
+  land beside its target, or an append one level too shallow
+  (`test_moved_subtree_really_ends_up_under_the_requested_parent`,
+  `test_appended_children_join_the_right_parent_and_leave_the_tree_alone`).
+- Property edits happen in place; interleaved properties and text keep their
+  order (`test_property_edits_happen_in_place_without_regrouping_lines`).
 - Three processes appending to one file all succeed and lose nothing
   (`test_three_processes_appending_to_one_file_lose_nothing`).
 - Queries stay consistent while files change underneath
@@ -161,7 +185,11 @@ Observed in upstream and left as is:
   preview under read-only.
 - Without read-only, every writer (upstream's tools and the new ones) leaves
   `.matryca.lock` files in `pages/` and `journals/` until upstream's start-up
-  sweep. A sync client will see them; exclude `*.matryca.lock` there.
+  sweep, and the new tools leave `.matryca-graph-ids.lock` at the graph root
+  once a write has introduced an id. A sync client will see them; exclude
+  `*.matryca.lock` and `.matryca-graph-ids.lock` there.
+- The graph-wide id lock coordinates these tools only. Upstream's own write
+  tools generate random ids without it, and Logseq writes ids on its own.
 - Upstream's conflict detection is mtime-only. The new tools also compare
   bytes.
 - The default log path is inside the installed package directory; set

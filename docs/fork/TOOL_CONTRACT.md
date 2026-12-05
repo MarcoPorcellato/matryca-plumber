@@ -50,12 +50,20 @@ A locator is synthetic: it changes when lines above the block change, and it
 is never written to the graph. Reads never add `id::`.
 
 Because a locator carries no version, **every mutation that addresses a block
-by locator must also pass the revision it was read at**: the document's
-`sha256` as `expected_sha256`, or the block's own `sha256` as
-`expected_block_sha256`. Without one the call fails with `revision_required`,
-previews included. With one, a file that changed since the read fails with
-`conflict_modified` instead of silently hitting whichever block now sits on
-that line. A persisted UUID needs no revision.
+by locator must also pass `expected_sha256`**: the `document.sha256` from the
+read that returned the locator. Without it the call fails with
+`revision_required`, previews included. With it, a file that changed since the
+read fails with `conflict_modified` instead of silently hitting whichever
+block now sits on that line. A persisted UUID needs no revision.
+
+The block's own `sha256` (`expected_block_sha256`) is an optional extra
+precondition and never replaces the document hash for a locator: two blocks
+with the same text (common with templates) have the same block hash, so after
+a reorder a locator plus a block hash can name the wrong block.
+
+A reference means the same thing however it is written. `path#L10`,
+`((path#L10))` and either with surrounding spaces are one locator and are all
+held to the revision rule; `uuid` and `((uuid))` are one persisted id.
 
 **Provenance.** Blocks carry `document` (`path`, `kind`, `title`,
 `journal_date`, `sha256` of the file), `lines` (`start`, `end` of the block's own lines,
@@ -211,25 +219,37 @@ All four share these guarantees.
   its own terminator, so files with mixed `\n` and `\r\n` stay mixed. A UTF-8
   BOM, trailing blank lines and the presence or absence of a final newline
   are kept. Files are not reserialized.
-- The proposed result is parsed before anything is written. It must parse,
-  contain exactly the previous block ids plus the ones the call declared, hold
-  at most one `id::` per block, and have the expected number of blocks.
-  Otherwise the call fails with `result_validation_failed`.
+- The proposed result is parsed before anything is written and compared with
+  the block tree the change should produce: every block's depth and own lines,
+  in order. That proves new blocks sit under the intended parent, a moved
+  subtree arrived under the requested one, and no other block lost, gained or
+  exchanged lines, properties or children. The result must also contain
+  exactly the previous block ids plus the ones the call declared, with at most
+  one `id::` per block. Otherwise the call fails with
+  `result_validation_failed`.
+- `update_block` edits lines where they stand. A property is replaced or
+  removed at its own position; a new one goes after the last existing
+  property, or after the first line if there is none. Lines are never
+  regrouped, so a block whose properties and text are interleaved keeps that
+  order.
 - A write happens under Matryca's per-file lock. Inside the lock the file is
   read again with its metadata captured *before* the bytes and compared after;
   the bytes must equal those the change was computed from, and that earlier
   mtime is the baseline for the atomic commit (temp file, fsync, rename).
   Any difference is `conflict_modified` and nothing is written.
-- `expected_sha256` pins the file version a caller reviewed;
-  `expected_block_sha256` pins one block. One of them is mandatory for
-  locator targets (see Block references).
+- `expected_sha256` pins the file version a caller reviewed and is mandatory
+  for locator targets (see Block references). `expected_block_sha256`
+  additionally pins one block.
 - New files are created with an exclusive link: an existing file is never
   replaced (`already_exists`).
 - Symlinks, non-regular files, files outside the pages and journals
   directories, and files that could not be parsed are never written.
 - No `id::` is added unless `persist_id` is set. An explicit `id` must be a
-  UUID that no block in the graph and no other block in the same call uses;
-  this is rechecked inside the lock (`id_conflict`). Generated ids are derived
+  UUID that no block in the graph and no other block in the same call uses.
+  A commit that introduces ids takes a graph-wide lock
+  (`.matryca-graph-ids.lock` at the graph root) before the per-file lock and
+  rechecks uniqueness inside it, so two server processes cannot add the same
+  id to two different files (`id_conflict`). Generated ids are derived
   from the file revision and position, so a preview and the write that
   follows it produce identical bytes and report the same `persisted_ids`.
 - Text may not carry structure: continuation lines that look like bullets,
@@ -237,9 +257,12 @@ All four share these guarantees.
 
 What these guarantees cannot do: a program that does not use Matryca's lock
 can still replace the file between the final mtime check and the rename. That
-window is a few system calls wide. The lock file
-(`.<name>.matryca.lock`, beside the page) is left in place after a write, as
-upstream does; removing it would let two later writers lock different files.
+window is a few system calls wide. The same holds for ids: the graph-wide
+lock serialises these tools, not a program that writes `id::` lines on its
+own. Lock files (`.<name>.matryca.lock` beside a written page, and
+`.matryca-graph-ids.lock` at the graph root once ids were introduced) are left
+in place, as upstream does; removing one would let two later writers lock
+different files.
 
 Block payload (`blocks`): a list of
 `{"text": str, "properties": {name: value}, "children": [...], "persist_id": bool}`.
