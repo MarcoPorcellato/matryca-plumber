@@ -1,0 +1,151 @@
+# Fork architecture: unified page and journal access
+
+Base: upstream `main` at `6ed2965` (the 2.1.0 candidate, five commits after
+`v2.1.0-rc.1`). Branch: `fork/unified-graph-access`.
+
+## Why the fork exists
+
+Upstream reads and searches `pages/` only. The page resolver
+(`src/rag/matryca_hooks.py`), the block readers (`src/graph/path_sandbox.py`)
+and the regex and BM25 scans (`src/agent/graph_tool_helpers.py`,
+`src/rag/local_query.py`) all bind to that directory. 2.0.1 added
+`journal_day`, which returns one day's raw text when the caller already knows
+the date. There is no journal enumeration, no search over journals, no
+property query and no backlink tool. Upstream's own parser and its write plane
+already handle journal files; only the read plane was missing.
+
+## Shape of the change
+
+One new package, one new tool module, and a three-line hook.
+
+```
+src/graph/access/          new; no upstream file edited
+  textnorm.py   accent- and case-insensitive folding
+  layout.py     directories and journal date formats from logseq/config.edn
+  model.py      DocumentRecord, BlockRecord, reference extraction
+  index.py      discovery, parsing, stat-validated in-process index
+  query.py      filter expressions, date semantics
+  service.py    read operations returning structured results
+  mutations.py  guarded, localized writes with previews
+src/agent/mcp_graph_access.py   new; eleven typed MCP tools
+src/main.py                     +3 lines: register the new tools
+tests/test_hermes_mcp_handshake.py  +4 lines: the pinned tool list grew
+```
+
+Pages and journals are the same kind of object (`DocumentRecord` with
+`kind`), found by one discovery pass and served by the same operations. There
+is no separate journal subsystem.
+
+## Decisions
+
+**Reuse upstream's parser for structure; take text from disk.** Blocks, their
+own-line ranges and their properties come from
+`parse_page_text_bounded(mode="stack")`, the same bounded, process-isolated
+parse upstream uses. The parser normalises property values and rebuilds
+content, so anything returned to a caller is sliced from the file's lines by
+line number instead. The bytes that were parsed are the bytes that were
+hashed, so provenance cannot drift.
+
+**Own index instead of `GraphAstCache`.** Upstream's cache is built once per
+process and updated by the daemon's file watcher, which the stdio server does
+not run. An index that never refreshes is wrong for a graph that Logseq and a
+sync client also edit. `GraphIndex.refresh` re-stats every file on each tool
+call and re-parses only those whose size or nanosecond mtime changed. It also
+honours `:pages-directory` and `:journals-directory`, which the parser's own
+discovery hard-codes.
+
+Measured on a 174-file, 1,538-block graph: first build 4.9 s, later refresh
+0.07 s, a property query 0.02 s. The cache is in memory only.
+
+**Identity is explicit.** Parser UUIDs for blocks without `id::` hash the line
+number, so they change when lines move. They are not exposed. A block is
+addressed by its persisted `id::` or by a `path#Lline` locator that is labelled
+synthetic, together with a content hash for staleness checks.
+
+**The unbulleted first block is modelled, not special-cased.** When a file
+starts with text and properties but no bullet, Logseq treats those properties
+as page properties and cannot nest blocks under that text. The index marks the
+block `is_pre_block`, exposes its properties both on the block and as page
+properties, and `following_siblings` returns the page's other top-level
+blocks. Where one record ends and the next begins is left to the caller.
+
+**New tools beside the old ones.** The original tools take a `target_type` or
+`method` plus a free-form string and return formatted Markdown. Adding
+structured queries to them would mean JSON inside strings and results inside
+prose. The new tools have typed parameters and return objects. The legacy
+tools are untouched, and their schemas are asserted unchanged in
+`tests/test_graph_access_mcp.py`.
+
+**Mutations splice lines.** A change is computed on the file's own lines and
+written back with only those lines altered; nothing is reserialized. The
+commit reuses upstream's `page_rmw_lock`, `atomic_write_bytes` (temp file,
+fsync, rename, mtime baseline) and read-only policy, and adds a byte-for-byte
+recheck under the lock plus caller-supplied hashes.
+
+**No new dependencies, services or stores.** No embeddings, database, network
+call or background process is involved. Shadow DB and the daemon stay
+optional and unused by this code.
+
+## Deviations from upstream
+
+| Change | Reason |
+|---|---|
+| `src/main.py` registers eleven more tools | The fork's purpose |
+| `tests/test_hermes_mcp_handshake.py` filters the new names before comparing | That test pins the exact tool list |
+| The `.<name>.matryca.lock` file is removed after each write made by the new tools | Upstream leaves it in the graph; a sync client would propagate it |
+| New-file creation uses an exclusive link rather than `os.replace` | `os.replace` would overwrite a file another writer created in between |
+
+Registration lives in `src/main.py`, not in `register_mcp_tools`, so
+upstream's `test_mcp_registers_five_mega_tools` still passes unmodified.
+
+## Security and integrity findings
+
+Verified by tests in this repository:
+
+- Read-only mode rejects every mutation path, new and legacy, and leaves the
+  graph byte-identical (`test_scenario_f_*`).
+- Starting the server, reading and shutting down change nothing in the graph
+  (`test_stdio_server_exposes_both_tool_sets_and_serves_a_query`).
+- An external edit between read and write, and one racing the commit, are both
+  reported as `conflict_modified` with the external content intact
+  (`test_scenario_g_*`).
+- Symlinked files are neither indexed nor written; undecodable files are
+  reported and never written.
+- Writes leave no lock, temp or backup file behind.
+
+Observed in upstream and left as is:
+
+- With read-only on, upstream refuses even the dry-run preview of
+  `append_journal`, because it takes the page lock first. The new tools
+  preview under read-only.
+- Without read-only, upstream's write tools leave `.matryca.lock` sidecars in
+  `pages/` and `journals/` until the next start-up sweep.
+- Upstream's conflict detection is mtime-only. The new tools also compare
+  bytes.
+- The default log path is inside the installed package directory; set
+  `MATRYCA_PLUMBER_LOG_PATH` and `MATRYCA_LOGURU_LOG_PATH` if that is
+  read-only.
+
+Not verified: behaviour on Windows-native Python, on case-insensitive
+filesystems, and with graphs far larger than a few hundred files.
+
+## Candidates for upstream
+
+Each is general and independent of this fork's tools.
+
+1. Journal enumeration and date-range listing as `read_graph_data` targets.
+2. A `scope` option (`pages`, `journals`, `all`) for `regex` and `bm25`.
+3. Journal title mapping from `:journal/page-title-format`, so `[[2026/12/04]]`
+   resolves to its journal in backlinks and lints.
+4. Stat-based reconciliation for `GraphAstCache` in the stdio server.
+5. Removing lock sidecars after writes, or keeping them outside the graph.
+6. Honouring `:pages-directory` and `:journals-directory`.
+7. Allowing dry-run previews under read-only.
+
+## Not implemented
+
+- CLI subcommands for the new operations.
+- Journal awareness in the legacy `page`, `block_ast`, `subtree`, `regex` and
+  `bm25` paths (left pages-only to keep upstream behaviour exact).
+- Cross-file block moves.
+- Hiding the legacy write tools from the tool list when read-only is on.
