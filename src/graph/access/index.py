@@ -13,6 +13,8 @@ import hashlib
 import os
 import stat as stat_module
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -217,10 +219,27 @@ class RefreshStats:
     skipped_other: int = 0
 
 
+@dataclass(frozen=True)
+class Resolution:
+    """Outcome of resolving a page reference: one document, several, or none."""
+
+    doc: DocumentRecord | None
+    candidates: tuple[DocumentRecord, ...]
+    tier: str | None
+
+    @property
+    def ambiguous(self) -> bool:
+        return len(self.candidates) > 1
+
+
 class GraphIndex:
     """Fresh-on-access view of every page and journal in one graph."""
 
     def __init__(self, graph_root: str | Path) -> None:
+        self._refreshed_once = False
+        self._exact_titles: dict[str, list[str]] = {}
+        self._casefold_titles: dict[str, list[str]] = {}
+        self._alias_names: dict[str, list[str]] = {}
         self.root = resolved_graph_root(graph_root)
         self._lock = threading.RLock()
         self.layout = GraphLayout.discover(self.root)
@@ -284,14 +303,18 @@ class GraphIndex:
         with self._lock:
             stats = RefreshStats()
             config_fp = self._config_fingerprint()
+            # A configuration change invalidates everything derived from the old layout,
+            # including the lookup tables, even when the new directories are empty.
+            changed = not self._refreshed_once
+            self._refreshed_once = True
             if config_fp != self._config_fp:
                 self.layout = GraphLayout.discover(self.root)
                 self._config_fp = config_fp
                 self._docs.clear()
                 self._fingerprints.clear()
+                changed = True
             found = self._discover(stats)
             stats.scanned = len(found)
-            changed = False
             for rel in [r for r in self._docs if r not in found]:
                 del self._docs[rel]
                 del self._fingerprints[rel]
@@ -317,26 +340,50 @@ class GraphIndex:
             self.last_stats = stats
             return stats
 
+    @contextmanager
+    def exclusive(self) -> Iterator[GraphIndex]:
+        """Refresh, then hold the index for one whole request.
+
+        Tool calls run on worker threads against one shared index. Without this, a
+        refresh in one request could swap the lookup tables while another request is
+        still walking the previous generation.
+        """
+        with self._lock:
+            self.refresh()
+            yield self
+
     # -- lookups ---------------------------------------------------------------
 
     def _rebuild_lookups(self) -> None:
         names: dict[str, list[str]] = {}
+        exact: dict[str, list[str]] = {}
+        casefolded: dict[str, list[str]] = {}
+        aliases: dict[str, list[str]] = {}
         journals: dict[date, str] = {}
         ids: dict[str, list[tuple[str, int]]] = {}
+
+        def add(table: dict[str, list[str]], key: str, rel: str) -> None:
+            if key and rel not in table.setdefault(key, []):
+                table[key].append(rel)
+
         for rel in sorted(self._docs):
             doc = self._docs[rel]
-            candidates = {doc.title, doc.file_title, *doc.aliases}
+            titles = {doc.title, doc.file_title}
             if doc.journal_date is not None:
                 journals.setdefault(doc.journal_date, rel)
-                candidates.add(doc.journal_date.isoformat())
-            for name in candidates:
-                key = fold_key(name)
-                if key and rel not in names.setdefault(key, []):
-                    names[key].append(rel)
+                titles.add(doc.journal_date.isoformat())
+            for title in titles:
+                add(exact, " ".join(title.split()), rel)
+                add(casefolded, " ".join(title.split()).casefold(), rel)
+                add(names, fold_key(title), rel)
+            for alias in doc.aliases:
+                add(aliases, " ".join(alias.split()).casefold(), rel)
+                add(names, fold_key(alias), rel)
             for block in doc.blocks:
                 if block.persisted_id:
                     ids.setdefault(block.persisted_id, []).append((rel, block.index))
         self._names, self._journals, self._ids = names, journals, ids
+        self._exact_titles, self._casefold_titles, self._alias_names = exact, casefolded, aliases
 
         page_links: dict[str, list[tuple[str, int]]] = {}
         unresolved: dict[str, list[tuple[str, int]]] = {}
@@ -402,22 +449,42 @@ class GraphIndex:
     def documents_named(self, name: str) -> list[DocumentRecord]:
         return [self._docs[rel] for rel in self._names.get(fold_key(name), [])]
 
-    def resolve_document(self, reference: str) -> DocumentRecord | None:
-        """Resolve a title, alias, journal date/title/stem or graph-relative path."""
+    def resolve(self, reference: str) -> Resolution:
+        """Identify the document a reference names, strictest interpretation first.
+
+        Tiers: exact path, exact title, case-insensitive title, alias, then
+        accent-insensitive title or alias, then a journal date in any accepted form.
+        The first tier with any match decides. If that tier matches several
+        documents the result is ambiguous and no document is chosen; identity is
+        never settled by picking the first of several.
+        """
         text = reference.strip()
         if text.startswith("[[") and text.endswith("]]"):
             text = text[2:-2].strip()
         if not text:
-            return None
+            return Resolution(None, (), None)
         if text.endswith(".md") and text in self._docs:
-            return self._docs[text]
-        named = self._names.get(fold_key(text))
-        if named:
-            return self._docs[named[0]]
+            return Resolution(self._docs[text], (self._docs[text],), "path")
+        spaced = " ".join(text.split())
+        tiers = (
+            ("title", self._exact_titles.get(spaced)),
+            ("title_casefold", self._casefold_titles.get(spaced.casefold())),
+            ("alias", self._alias_names.get(spaced.casefold())),
+            ("normalized", self._names.get(fold_key(text))),
+        )
+        for tier, rels in tiers:
+            if rels:
+                docs = tuple(self._docs[rel] for rel in rels)
+                return Resolution(docs[0] if len(docs) == 1 else None, docs, tier)
         day = self.layout.parse_date_reference(text)
-        if day is not None:
-            return self.journal(day)
-        return None
+        journal = self.journal(day) if day is not None else None
+        if journal is not None:
+            return Resolution(journal, (journal,), "journal_date")
+        return Resolution(None, (), None)
+
+    def resolve_document(self, reference: str) -> DocumentRecord | None:
+        """Return the one document ``reference`` names, or ``None`` if none or several."""
+        return self.resolve(reference).doc
 
     def blocks_with_id(self, uuid: str) -> list[BlockHandle]:
         out: list[BlockHandle] = []
@@ -487,15 +554,20 @@ _INDEXES: dict[str, GraphIndex] = {}
 _INDEXES_LOCK = threading.Lock()
 
 
-def get_graph_index(graph_root: str | Path) -> GraphIndex:
-    """Return the process-wide index for ``graph_root``, refreshed against disk."""
+def get_graph_index(graph_root: str | Path, *, refresh: bool = True) -> GraphIndex:
+    """Return the process-wide index for ``graph_root``.
+
+    With ``refresh`` (the default) it is reconciled with disk first. Concurrent
+    callers should pass ``refresh=False`` and work inside ``index.exclusive()``.
+    """
     key = str(resolved_graph_root(graph_root))
     with _INDEXES_LOCK:
         index = _INDEXES.get(key)
         if index is None:
             index = GraphIndex(key)
             _INDEXES[key] = index
-    index.refresh()
+    if refresh:
+        index.refresh()
     return index
 
 
@@ -507,6 +579,7 @@ def reset_graph_indexes_for_tests() -> None:
 __all__ = [
     "BlockHandle",
     "GraphIndex",
+    "Resolution",
     "RefreshStats",
     "build_document",
     "get_graph_index",

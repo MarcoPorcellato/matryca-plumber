@@ -15,7 +15,7 @@ from typing import Any
 
 from ..safety.write_policy import is_graph_read_only
 from . import CONTRACT_VERSION
-from .index import BlockHandle, GraphIndex
+from .index import BlockHandle, GraphIndex, Resolution
 from .model import DocumentRecord
 from .query import (
     SUPPORTED_FILTERS,
@@ -46,6 +46,16 @@ def error(code: str, message: str, **details: Any) -> dict[str, Any]:
     if details:
         payload["details"] = details
     return {"ok": False, "contract": CONTRACT_VERSION, "error": payload}
+
+
+def ambiguous_error(reference: str, resolution: Resolution) -> dict[str, Any]:
+    """Structured refusal when a name identifies several documents."""
+    return error(
+        "reference_ambiguous",
+        f"{reference!r} matches {len(resolution.candidates)} documents; use an exact title or path",
+        matched_via=resolution.tier,
+        candidates=[describe_document(d) for d in resolution.candidates],
+    )
 
 
 def _page_window(limit: Any, cursor: Any) -> tuple[int, int]:
@@ -421,9 +431,18 @@ def read_pages(
         if len(refs) > MAX_LIMIT:
             return error("too_many_refs", f"at most {MAX_LIMIT} refs per call")
         for ref in refs:
-            doc = index.resolve_document(ref) if isinstance(ref, str) else None
-            if doc is not None:
-                targets.append((str(ref), doc, None))
+            found = index.resolve(ref) if isinstance(ref, str) else None
+            if found is not None and found.doc is not None:
+                targets.append((str(ref), found.doc, None))
+                continue
+            if found is not None and found.ambiguous:
+                several: dict[str, Any] = {
+                    "requested": ref,
+                    "status": "ambiguous",
+                    "matched_via": found.tier,
+                    "candidates": [describe_document(d) for d in found.candidates],
+                }
+                targets.append((str(ref), None, several))
                 continue
             day = index.layout.parse_date_reference(ref) if isinstance(ref, str) else None
             missing: dict[str, Any] = {"requested": ref, "status": "missing"}
@@ -615,7 +634,10 @@ def get_references(
         return error("invalid_parameter", "ref must be a page, journal date, block UUID or locator")
     compiler = QueryCompiler(index)
     handle, _code = index.resolve_block(ref)
-    doc = None if handle is not None else index.resolve_document(ref)
+    resolution = None if handle is not None else index.resolve(ref)
+    if resolution is not None and resolution.ambiguous:
+        return ambiguous_error(ref, resolution)
+    doc = resolution.doc if resolution is not None else None
     if handle is None and doc is None:
         return error("reference_not_found", f"no page, journal or block matches {ref!r}")
 
@@ -742,21 +764,16 @@ def resolve_reference(index: GraphIndex, reference: str) -> dict[str, Any]:
     cleaned = reference.strip()
     if cleaned.startswith("[[") and cleaned.endswith("]]"):
         cleaned = cleaned[2:-2].strip()
-    named = index.documents_named(cleaned)
-    primary = index.resolve_document(cleaned)
-    seen: set[str] = set()
-    for doc in ([primary] if primary else []) + named:
-        if doc.rel_path in seen:
-            continue
-        seen.add(doc.rel_path)
-        via = "title"
-        if fold_key(cleaned) in {fold_key(a) for a in doc.aliases}:
-            via = "alias"
-        elif doc.journal_date is not None:
-            via = "journal_date"
-        elif cleaned == doc.rel_path:
-            via = "path"
-        matches.append({"type": doc.kind, "matched_via": via, **_document_entry(doc)})
+    resolution = index.resolve(cleaned)
+    chosen = {doc.rel_path for doc in resolution.candidates}
+    for doc in resolution.candidates:
+        matches.append({"type": doc.kind, "matched_via": resolution.tier, **_document_entry(doc)})
+    # Looser, accent-insensitive lookalikes are reported apart: they are not the answer.
+    similar = [
+        {"type": doc.kind, **describe_document(doc)}
+        for doc in index.documents_named(cleaned)
+        if doc.rel_path not in chosen
+    ]
     day = index.layout.parse_date_reference(cleaned)
     journal: dict[str, Any] | None = None
     if day is not None:
@@ -769,9 +786,12 @@ def resolve_reference(index: GraphIndex, reference: str) -> dict[str, Any]:
     return ok(
         reference=reference,
         matches=matches,
-        ambiguous=len([m for m in matches if m["type"] != "block"]) > 1,
+        ambiguous=resolution.ambiguous,
+        similar=similar,
         journal=journal,
-        safe_to_create_page=not matches and day is None,
+        safe_to_create_page=not matches
+        and day is None
+        and resolution.tier not in ("path", "title", "title_casefold", "alias"),
         graph_generation=index.generation,
     )
 

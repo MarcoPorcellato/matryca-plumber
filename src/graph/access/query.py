@@ -397,7 +397,11 @@ class QueryCompiler:
 
     def _f_page(self, value: Any, _depth: int) -> Predicate:
         name = self._name(value, "page")
-        doc = self.index.resolve_document(name)
+        resolution = self.index.resolve(name)
+        if resolution.ambiguous:
+            paths = ", ".join(d.rel_path for d in resolution.candidates)
+            raise QueryError("page_ambiguous", f"{name!r} matches several documents: {paths}")
+        doc = resolution.doc
         if doc is None:
             raise QueryError("page_not_found", f"no page or journal matches {name!r}")
         rel = doc.rel_path
@@ -472,12 +476,13 @@ SUPPORTED_FILTERS: dict[str, str] = {
 
 
 def describe_document(doc: DocumentRecord) -> dict[str, Any]:
-    """Stable identity fields for a page or journal."""
+    """Identity of a page or journal plus the revision (file sha256) that was read."""
     return {
         "path": doc.rel_path,
         "kind": doc.kind,
         "title": doc.title,
         "journal_date": doc.journal_date.isoformat() if doc.journal_date else None,
+        "sha256": doc.sha256,
     }
 
 
