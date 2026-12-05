@@ -196,8 +196,17 @@ Observed in upstream and left as is:
   `MATRYCA_PLUMBER_LOG_PATH` and `MATRYCA_LOGURU_LOG_PATH` if that is
   read-only.
 
-Not verified: behaviour on Windows-native Python, on case-insensitive
-filesystems, and with graphs far larger than a few hundred files.
+Known platform limit: cross-process locking relies on `fcntl.flock`. On
+native Windows Python, or with `MATRYCA_ALLOW_FLOCK_DEGRADATION` on,
+upstream's helper coordinates only within one process. The new tools detect
+this, report it in `graph_overview`, and refuse writes that would introduce a
+block id (`id_lock_unavailable`). A Windows-native lock (for example
+`msvcrt.locking`) belongs in upstream's `platform_lock` and is listed as a
+candidate below.
+
+Not verified: behaviour on Windows-native Python beyond that check, on
+case-insensitive filesystems, and with graphs far larger than a few hundred
+files.
 
 ## Candidates for upstream
 
@@ -212,6 +221,10 @@ Each is general and independent of this fork's tools.
    so a sync client never sees them.
 6. Honouring `:pages-directory` and `:journals-directory`.
 7. Allowing dry-run previews under read-only.
+8. A real cross-process lock on native Windows in `platform_lock`, instead of
+   the silent in-process fallback.
+9. Treating `_` and `-` in property names as the same key in the parser, as
+   Logseq does.
 
 ## Not implemented
 

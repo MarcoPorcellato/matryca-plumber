@@ -65,6 +65,13 @@ A reference means the same thing however it is written. `path#L10`,
 `((path#L10))` and either with surrounding spaces are one locator and are all
 held to the revision rule; `uuid` and `((uuid))` are one persisted id.
 
+**Property names.** Names are compared in one canonical form everywhere:
+trimmed, lower-cased, with `_` read as `-`. `Record_Date`, `record_date` and
+`record-date` are the same property for queries, date filters, validation and
+mutations, and `ID::` is the block id. The spelling on disk is kept: updating
+`record-date` on a block that has `Record_Date::` rewrites that line's value
+and leaves its name alone. `graph_overview` reports names in canonical form.
+
 **Provenance.** Blocks carry `document` (`path`, `kind`, `title`,
 `journal_date`, `sha256` of the file), `lines` (`start`, `end` of the block's own lines,
 `subtree_end`), `properties` (each with its `line`) and a `sha256` of the
@@ -100,7 +107,8 @@ forms are different words.
 ### `graph_overview()`
 
 No parameters. Returns `layout` (directories, journal title and file-name
-formats, config warnings), `read_only`, `counts`, `journal_date_range`,
+formats, config warnings), `read_only`, `cross_process_locking` (whether a
+file lock taken here really excludes other processes), `counts`, `journal_date_range`,
 `block_property_keys` and `page_property_keys` (name → occurrences),
 `diagnostics` (`unparsed_documents`, `duplicate_persisted_ids`,
 `unresolved_block_references`, `skipped_symlinks`), `supported_filters` and
@@ -283,7 +291,8 @@ Result fields: `operation`, `path`, `dry_run`, `applied`, `created_file`,
 `moved_lines`.
 
 Error codes: `graph_read_only`, `conflict_modified`, `revision_required`,
-`result_validation_failed`, `id_conflict`, `already_exists`,
+`result_validation_failed`, `id_conflict`, `id_lock_unavailable`,
+`already_exists`,
 `target_not_found`, `target_ambiguous`, `journal_missing`, `block_not_found`,
 `block_id_ambiguous`, `document_not_found`, `document_unparseable`,
 `path_forbidden`, `unbulleted_block_has_no_children`, `unsupported_move`,
@@ -346,6 +355,17 @@ Change a block that has no persisted id, pinning the revision it was read at
 - Locators are not stable across edits and must be paired with a revision in
   every mutation. Use `persist_id` when a block must be referenced durably,
   and expect that to add one `id::` line.
+- Cross-process locking needs `fcntl.flock`. Where it is missing (native
+  Windows Python) or `MATRYCA_ALLOW_FLOCK_DEGRADATION` is on, upstream's lock
+  helper only coordinates inside one process. There, `graph_overview` reports
+  `cross_process_locking: false`, every write that would introduce a block id
+  is refused with `id_lock_unavailable` (its preview carries a `warning`), and
+  other writes still go through, protected by the byte and mtime conflict
+  checks but not by a cross-process lock. Run the server under Linux or WSL
+  for full guarantees.
+- A block that already holds the same property twice under different
+  spellings (`record_date::` and `record-date::`) exposes the first; the
+  second is treated as text.
 - Requests in one server process run one at a time against the index. Two
   server processes (for example two clients) coordinate through the per-file
   lock and the conflict checks, not through a shared index.
