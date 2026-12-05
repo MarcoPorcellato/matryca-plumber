@@ -107,6 +107,10 @@ Set `MATRYCA_READ_ONLY=false` in the fork's launcher only. Consider first:
 
 - Agents should still call mutation tools with the default `dry_run=true`,
   show the diff, and repeat with `dry_run=false` and `expected_sha256`.
+- Each written page gets a `.<name>.matryca.lock` file beside it, which stays
+  there. It is how separate server processes take turns. Exclude
+  `*.matryca.lock` in your sync client; do not delete the files while a server
+  is running.
 - Outside read-only mode upstream's start-up provisions helper files in the
   graph (for example its wiki configuration and lock sweep). Run the server
   once against a copy of the graph and compare before enabling writes on the

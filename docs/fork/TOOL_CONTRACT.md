@@ -23,7 +23,18 @@ section says otherwise.
 alias, a journal date as ISO `2026-12-04`, as the graph's journal title
 (`2026/12/04` with `:journal/page-title-format "yyyy/MM/dd"`), or as the file
 stem (`2026_12_04`); or a graph-relative path (`journals/2026_12_04.md`).
-Titles and aliases compare without accents or case.
+
+A reference identifies a document strictest reading first: exact path, exact
+title, case-insensitive title, alias, then accent-insensitive title or alias,
+then a journal date. The first tier with any match decides. If that tier
+matches several documents the reference is **ambiguous** and nothing is
+chosen: `get_references` returns `reference_ambiguous`, `query_blocks`'
+`page` filter returns `page_ambiguous`, `append_blocks` returns
+`target_ambiguous`, and `read_pages` returns the item with
+`status: "ambiguous"`; each lists the candidates. So `Νόμος` and `Νομός` are
+two pages, each found by its exact title, while `νομος` names neither.
+Accent-insensitive matching is for searching (`text`, `name_contains`), not
+for deciding which page is meant.
 
 **Block references.** Either a persisted UUID (the block's `id::`) or a
 locator `path#Lline`, where `line` is the block's first line. Every block in a
@@ -38,8 +49,16 @@ result has:
 A locator is synthetic: it changes when lines above the block change, and it
 is never written to the graph. Reads never add `id::`.
 
+Because a locator carries no version, **every mutation that addresses a block
+by locator must also pass the revision it was read at**: the document's
+`sha256` as `expected_sha256`, or the block's own `sha256` as
+`expected_block_sha256`. Without one the call fails with `revision_required`,
+previews included. With one, a file that changed since the read fails with
+`conflict_modified` instead of silently hitting whichever block now sits on
+that line. A persisted UUID needs no revision.
+
 **Provenance.** Blocks carry `document` (`path`, `kind`, `title`,
-`journal_date`), `lines` (`start`, `end` of the block's own lines,
+`journal_date`, `sha256` of the file), `lines` (`start`, `end` of the block's own lines,
 `subtree_end`), `properties` (each with its `line`) and a `sha256` of the
 block's own text. Documents carry a `sha256` of the file bytes. Markdown in
 `markdown` and `subtree_markdown` is sliced from the file, not reconstructed.
@@ -173,9 +192,12 @@ An `alias::` entry is the page's own name, not an outgoing link.
 
 ### `resolve_reference(reference)`
 
-Returns `matches` (blocks, pages, journals; `matched_via` is `title`, `alias`,
-`journal_date` or `path`), `ambiguous`, `journal` (`journal_date`, `title`,
-`path`, `exists`) when the text is a date, and `safe_to_create_page`.
+Returns `matches` (blocks, pages, journals; `matched_via` is the deciding
+tier: `path`, `title`, `title_casefold`, `alias`, `normalized` or
+`journal_date`), `ambiguous` (the deciding tier matched several documents),
+`similar` (accent-insensitive lookalikes that were *not* chosen), `journal`
+(`journal_date`, `title`, `path`, `exists`) when the text is a date, and
+`safe_to_create_page`.
 
 ## Mutation tools
 
@@ -185,19 +207,39 @@ All four share these guarantees.
   (`diff`, `sha256_before`, `sha256_after`) with `applied: false`.
 - With `MATRYCA_READ_ONLY=true`, `dry_run=false` returns `graph_read_only` and
   writes nothing. Previews still work.
-- Only the affected lines change. Line endings, a UTF-8 BOM and the presence
-  or absence of a final newline are kept. Files are not reserialized.
-- A write happens under Matryca's per-file lock. Immediately before it, the
-  file must still hold the bytes the change was computed from; otherwise
-  `conflict_modified` and nothing is written. The commit is temp file, fsync,
-  atomic rename, with an mtime baseline.
+- Only the affected lines change. Every other line keeps its bytes, including
+  its own terminator, so files with mixed `\n` and `\r\n` stay mixed. A UTF-8
+  BOM, trailing blank lines and the presence or absence of a final newline
+  are kept. Files are not reserialized.
+- The proposed result is parsed before anything is written. It must parse,
+  contain exactly the previous block ids plus the ones the call declared, hold
+  at most one `id::` per block, and have the expected number of blocks.
+  Otherwise the call fails with `result_validation_failed`.
+- A write happens under Matryca's per-file lock. Inside the lock the file is
+  read again with its metadata captured *before* the bytes and compared after;
+  the bytes must equal those the change was computed from, and that earlier
+  mtime is the baseline for the atomic commit (temp file, fsync, rename).
+  Any difference is `conflict_modified` and nothing is written.
 - `expected_sha256` pins the file version a caller reviewed;
-  `expected_block_sha256` (on `update_block`) pins one block.
+  `expected_block_sha256` pins one block. One of them is mandatory for
+  locator targets (see Block references).
 - New files are created with an exclusive link: an existing file is never
   replaced (`already_exists`).
 - Symlinks, non-regular files, files outside the pages and journals
   directories, and files that could not be parsed are never written.
-- No `id::` is added unless `persist_id` is set.
+- No `id::` is added unless `persist_id` is set. An explicit `id` must be a
+  UUID that no block in the graph and no other block in the same call uses;
+  this is rechecked inside the lock (`id_conflict`). Generated ids are derived
+  from the file revision and position, so a preview and the write that
+  follows it produce identical bytes and report the same `persisted_ids`.
+- Text may not carry structure: continuation lines that look like bullets,
+  headings or `key:: value` lines are rejected (`invalid_block`).
+
+What these guarantees cannot do: a program that does not use Matryca's lock
+can still replace the file between the final mtime check and the rename. That
+window is a few system calls wide. The lock file
+(`.<name>.matryca.lock`, beside the page) is left in place after a write, as
+upstream does; removing it would let two later writers lock different files.
 
 Block payload (`blocks`): a list of
 `{"text": str, "properties": {name: value}, "children": [...], "persist_id": bool}`.
@@ -207,9 +249,9 @@ lines of `text` must not start a bullet; property values are single-line.
 | Tool | Parameters | Effect |
 |---|---|---|
 | `create_page` | `title` or `journal_date`, `blocks`, `properties`, `dry_run` | New page or journal file |
-| `append_blocks` | `target`, `blocks`, `create_journal_if_missing`, `expected_sha256`, `dry_run` | Block target: new last children. Page target: appended at the end |
+| `append_blocks` | `target`, `blocks`, `create_journal_if_missing`, `expected_sha256`, `expected_block_sha256`, `dry_run` | Block target: new last children. Page target: appended after the file's last line |
 | `update_block` | `ref`, `text`, `set_properties`, `remove_properties`, `persist_id`, `expected_block_sha256`, `expected_sha256`, `dry_run` | Changes one block; children untouched |
-| `move_block` | `ref`, `new_parent`, `expected_sha256`, `dry_run` | Moves a subtree within one file |
+| `move_block` | `ref`, `new_parent`, `expected_sha256`, `expected_block_sha256`, `dry_run` | Moves a subtree within one file. A locator `new_parent` needs `expected_sha256` |
 
 Result fields: `operation`, `path`, `dry_run`, `applied`, `created_file`,
 `sha256_before`, `sha256_after`, `diff` (unified, at most 12,000 characters,
@@ -217,8 +259,9 @@ Result fields: `operation`, `path`, `dry_run`, `applied`, `created_file`,
 `new_block_lines`, `parent`, `persisted_id`, `removed_properties`,
 `moved_lines`.
 
-Error codes: `graph_read_only`, `conflict_modified`, `already_exists`,
-`target_not_found`, `journal_missing`, `block_not_found`,
+Error codes: `graph_read_only`, `conflict_modified`, `revision_required`,
+`result_validation_failed`, `id_conflict`, `already_exists`,
+`target_not_found`, `target_ambiguous`, `journal_missing`, `block_not_found`,
 `block_id_ambiguous`, `document_not_found`, `document_unparseable`,
 `path_forbidden`, `unbulleted_block_has_no_children`, `unsupported_move`,
 `cross_document_move_not_supported`, `invalid_block`, `invalid_property`,
@@ -260,6 +303,16 @@ Append a dated follow-up after reviewing the preview:
 Then repeat with `"dry_run": false` and `"expected_sha256"` set to the
 preview's `sha256_before`.
 
+Change a block that has no persisted id, pinning the revision it was read at
+(`document.sha256` from the read that returned the locator):
+
+```json
+{"tool": "update_block", "arguments": {
+  "ref": "journals/2031_01_12.md#L11",
+  "set_properties": {"status": "reviewed"},
+  "expected_sha256": "<document.sha256 from the read>"}}
+```
+
 ## Known limitations
 
 - A block with no bullet (the first block of some files) cannot take
@@ -267,8 +320,14 @@ preview's `sha256_before`.
 - A date-range query on `block_date` reads only the named property. Dates
   mentioned in prose are not dates.
 - `move_block` works within one file only.
-- Locators are not stable across edits. Use `persist_id` when a block must be
-  referenced durably, and expect that to add one `id::` line.
+- Locators are not stable across edits and must be paired with a revision in
+  every mutation. Use `persist_id` when a block must be referenced durably,
+  and expect that to add one `id::` line.
+- Requests in one server process run one at a time against the index. Two
+  server processes (for example two clients) coordinate through the per-file
+  lock and the conflict checks, not through a shared index.
+- A file whose blocks already carry two `id::` lines, or an `id::` that is not
+  a UUID, cannot be modified through these tools until that is repaired.
 - A property spread over several lines is reported from its first line.
 - Macros such as `{{embed}}` or `{{query}}` are returned as text, not expanded.
 - Org-mode files and Logseq DB graphs are not supported.

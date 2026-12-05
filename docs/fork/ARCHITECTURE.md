@@ -76,11 +76,31 @@ prose. The new tools have typed parameters and return objects. The legacy
 tools are untouched, and their schemas are asserted unchanged in
 `tests/test_graph_access_mcp.py`.
 
-**Mutations splice lines.** A change is computed on the file's own lines and
-written back with only those lines altered; nothing is reserialized. The
-commit reuses upstream's `page_rmw_lock`, `atomic_write_bytes` (temp file,
-fsync, rename, mtime baseline) and read-only policy, and adds a byte-for-byte
-recheck under the lock plus caller-supplied hashes.
+**Mutations splice line segments.** A file is held as its lines with their own
+terminators. A change replaces or inserts segments and leaves the rest
+byte-identical, so mixed line endings, a BOM and trailing blank lines survive;
+nothing is reserialized. The commit reuses upstream's `page_rmw_lock`,
+`atomic_write_bytes` (temp file, fsync, rename, mtime baseline) and read-only
+policy, and adds four things: a stat-guarded read whose *pre-read* mtime is
+the commit baseline, a byte-for-byte recheck under the lock, caller-supplied
+revisions, and a re-parse of the proposed result that must show exactly the
+requested structure and identities.
+
+**Locators are bound to a revision.** A `path#Lline` locator has no version.
+Any mutation that uses one must pass the document or block hash from the read
+that produced it, so an edit above the block yields `conflict_modified`
+instead of retargeting the call. Persisted ids need no revision.
+
+**Identity resolution is strict first.** Page names resolve by exact path,
+exact title, case-insensitive title, alias, and only then accent-insensitive
+match. A tier with several matches is an error, never "first wins". Folding
+accents is right for search and wrong for deciding which page is meant:
+`Νόμος` and `Νομός` are different words.
+
+**One request at a time per process.** Tool calls run on worker threads
+against one shared index. Each holds the index lock for its whole
+refresh-and-operate sequence (`GraphIndex.exclusive`). Immutable snapshots
+would allow parallel reads; at this graph size the simpler lock was chosen.
 
 **No new dependencies, services or stores.** No embeddings, database, network
 call or background process is involved. Shadow DB and the daemon stay
@@ -92,8 +112,13 @@ optional and unused by this code.
 |---|---|
 | `src/main.py` registers eleven more tools | The fork's purpose |
 | `tests/test_hermes_mcp_handshake.py` filters the new names before comparing | That test pins the exact tool list |
-| The `.<name>.matryca.lock` file is removed after each write made by the new tools | Upstream leaves it in the graph; a sync client would propagate it |
 | New-file creation uses an exclusive link rather than `os.replace` | `os.replace` would overwrite a file another writer created in between |
+| Conflict detection compares bytes and uses a pre-read mtime baseline | Upstream's check is mtime-only, and an mtime taken after the bytes were verified can belong to someone else's save |
+
+The lock file `.<name>.matryca.lock` that `page_rmw_lock` leaves beside a page
+is kept, exactly as upstream does. An earlier revision of this fork removed it
+after each write; that was wrong, because a process still holding the old
+file open and a newcomer creating a fresh one would lock different inodes.
 
 Registration lives in `src/main.py`, not in `register_mcp_tools`, so
 upstream's `test_mcp_registers_five_mega_tools` still passes unmodified.
@@ -106,20 +131,37 @@ Verified by tests in this repository:
   graph byte-identical (`test_scenario_f_*`).
 - Starting the server, reading and shutting down change nothing in the graph
   (`test_stdio_server_exposes_both_tool_sets_and_serves_a_query`).
-- An external edit between read and write, and one racing the commit, are both
-  reported as `conflict_modified` with the external content intact
-  (`test_scenario_g_*`).
+- An external edit is reported as `conflict_modified`, with the external
+  content intact, at each point it can land: between read and write, between
+  the byte check and the mtime capture, under the lock, and just before the
+  rename (`test_scenario_g_*`, `test_external_save_*`,
+  `test_edit_racing_the_commit_*`).
+- A stale locator cannot retarget a mutation
+  (`test_stale_locator_needs_a_revision_and_never_retargets`).
+- Duplicate ids are refused within one call and across two writers; property
+  lines cannot be injected through multi-line text; a result that does not
+  re-parse to the requested structure is refused.
+- Three processes appending to one file all succeed and lose nothing
+  (`test_three_processes_appending_to_one_file_lose_nothing`).
+- Queries stay consistent while files change underneath
+  (`test_queries_stay_consistent_while_files_change_underneath`).
+- Mixed line endings, trailing blank lines, a BOM and a missing final newline
+  are preserved byte for byte.
 - Symlinked files are neither indexed nor written; undecodable files are
   reported and never written.
-- Writes leave no lock, temp or backup file behind.
+- Writes leave no temp or backup file behind. The upstream lock file remains.
+
+Not closable from this side: a program that ignores the lock can still replace
+a file between the final mtime check and the rename.
 
 Observed in upstream and left as is:
 
 - With read-only on, upstream refuses even the dry-run preview of
   `append_journal`, because it takes the page lock first. The new tools
   preview under read-only.
-- Without read-only, upstream's write tools leave `.matryca.lock` sidecars in
-  `pages/` and `journals/` until the next start-up sweep.
+- Without read-only, every writer (upstream's tools and the new ones) leaves
+  `.matryca.lock` files in `pages/` and `journals/` until upstream's start-up
+  sweep. A sync client will see them; exclude `*.matryca.lock` there.
 - Upstream's conflict detection is mtime-only. The new tools also compare
   bytes.
 - The default log path is inside the installed package directory; set
@@ -138,7 +180,8 @@ Each is general and independent of this fork's tools.
 3. Journal title mapping from `:journal/page-title-format`, so `[[2026/12/04]]`
    resolves to its journal in backlinks and lints.
 4. Stat-based reconciliation for `GraphAstCache` in the stdio server.
-5. Removing lock sidecars after writes, or keeping them outside the graph.
+5. Keeping lock files outside the graph (for example in the runtime cache),
+   so a sync client never sees them.
 6. Honouring `:pages-directory` and `:journals-directory`.
 7. Allowing dry-run previews under read-only.
 
