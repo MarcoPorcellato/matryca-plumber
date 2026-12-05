@@ -38,6 +38,7 @@ from .model import (
     DocumentRecord,
     PropertyEntry,
     extract_references,
+    parse_block_ref,
     split_reference_list,
 )
 from .textnorm import fold_key
@@ -505,17 +506,15 @@ class GraphIndex:
 
         Returns ``(handle, None)`` or ``(None, error_code)``.
         """
-        text = reference.strip()
-        if text.startswith("((") and text.endswith("))"):
-            text = text[2:-2].strip()
-        if UUID_TEXT.match(text):
+        kind, text = parse_block_ref(reference)
+        if kind == "uuid":
             hits = self.blocks_with_id(text)
             if not hits:
                 return None, "block_not_found"
             if len(hits) > 1:
                 return None, "block_id_ambiguous"
             return hits[0], None
-        match = LOCATOR.match(text)
+        match = LOCATOR.match(text) if kind == "locator" else None
         if match is None:
             return None, "invalid_block_reference"
         doc = self._docs.get(match.group("path"))

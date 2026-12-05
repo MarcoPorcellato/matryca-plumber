@@ -210,6 +210,23 @@ class DocumentRecord:
         return None
 
 
+def parse_block_ref(reference: str) -> tuple[str, str]:
+    """Canonical form of a block reference, shared by resolution and validation.
+
+    Returns ``("uuid", id)``, ``("locator", "path#Lline")`` or ``("invalid", text)``.
+    Surrounding whitespace and one pair of ``(( ))`` are removed first, so every caller
+    sees the same kind for the same reference however it was written.
+    """
+    text = reference.strip()
+    if text.startswith("((") and text.endswith("))"):
+        text = text[2:-2].strip()
+    if UUID_TEXT.match(text):
+        return "uuid", text.lower()
+    if LOCATOR.match(text):
+        return "locator", text
+    return "invalid", text
+
+
 __all__ = [
     "BULLET_LINE",
     "LOCATOR",
@@ -221,5 +238,6 @@ __all__ = [
     "PropertyEntry",
     "References",
     "extract_references",
+    "parse_block_ref",
     "split_reference_list",
 ]
