@@ -43,7 +43,8 @@ _PAGE_REF = (
 )
 _BLOCK_REF = (
     "A persisted block UUID (the block's id:: value), or a locator 'path#Lline' as returned in "
-    "'ref' / 'id.locator' by the read tools. Locators are synthetic and shift when the file is edited."
+    "'ref' / 'id.locator' by the read tools. A locator has no version and shifts when the file "
+    "is edited, so a mutation that uses one must also pass the revision it was read at."
 )
 _OUTLINE = (
     'List of blocks to write. Each is {"text": str, "properties": {name: value}, '
@@ -51,8 +52,13 @@ _OUTLINE = (
     "one block; use 'children' for nesting."
 )
 _DRY_RUN = "true (default) returns the exact diff without writing; false applies it."
+_EXPECTED_BLOCK = (
+    "sha256 of the target block as you last read it (the block's own 'sha256' field); a mismatch "
+    "is reported as conflict_modified. Accepted instead of expected_sha256 for a locator."
+)
 _EXPECTED = (
-    "sha256 of the file as you last read it. If the file has changed since, nothing is written "
+    "document.sha256 of the file as you last read it. Required when a block is addressed by a "
+    "locator (unless expected_block_sha256 is given). If the file has changed since, nothing is written "
     "and the error code is conflict_modified."
 )
 
@@ -64,7 +70,9 @@ async def _call(fn: Callable[[GraphIndex], dict[str, Any]]) -> dict[str, Any]:
 
     def run() -> dict[str, Any]:
         root = validate_logseq_graph_path(raw)
-        return fn(get_graph_index(root))
+        index = get_graph_index(root, refresh=False)
+        with index.exclusive():
+            return fn(index)
 
     return await asyncio.to_thread(run)
 
@@ -369,6 +377,7 @@ def register_graph_access_tools(mcp: FastMCP) -> None:
             bool, Field(description="If target is a journal date with no file, create the journal.")
         ] = False,
         expected_sha256: Annotated[str | None, Field(description=_EXPECTED)] = None,
+        expected_block_sha256: Annotated[str | None, Field(description=_EXPECTED_BLOCK)] = None,
         dry_run: Annotated[bool, Field(description=_DRY_RUN)] = True,
     ) -> dict[str, Any]:
         """Append new blocks under an existing block or at the end of a page or journal.
@@ -379,7 +388,13 @@ def register_graph_access_tools(mcp: FastMCP) -> None:
         """
         return await _call(
             lambda index: mutations.append_blocks(
-                index, target, blocks, create_journal_if_missing, expected_sha256, dry_run
+                index,
+                target,
+                blocks,
+                create_journal_if_missing,
+                expected_sha256,
+                expected_block_sha256,
+                dry_run,
             )
         )
 
@@ -431,6 +446,7 @@ def register_graph_access_tools(mcp: FastMCP) -> None:
             ),
         ] = None,
         expected_sha256: Annotated[str | None, Field(description=_EXPECTED)] = None,
+        expected_block_sha256: Annotated[str | None, Field(description=_EXPECTED_BLOCK)] = None,
         dry_run: Annotated[bool, Field(description=_DRY_RUN)] = True,
     ) -> dict[str, Any]:
         """Move a block and its subtree to another place in the same file.
@@ -439,7 +455,9 @@ def register_graph_access_tools(mcp: FastMCP) -> None:
         MUTATION: writes only when dry_run=false and the server is not read-only.
         """
         return await _call(
-            lambda index: mutations.move_block(index, ref, new_parent, expected_sha256, dry_run)
+            lambda index: mutations.move_block(
+                index, ref, new_parent, expected_sha256, expected_block_sha256, dry_run
+            )
         )
 
 
