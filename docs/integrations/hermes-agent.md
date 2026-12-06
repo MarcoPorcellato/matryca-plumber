@@ -106,7 +106,7 @@ log path was on the read-only installation. The completed runs explicitly
 redirected both supported log paths to the disposable home. The failed
 attempt is not included in the pass counts.
 
-Still open: controlled deadline/disconnect failure and cleanup, plus
+Not covered by these initial runs: controlled deadline/disconnect failure and cleanup, plus
 enabled-but-absent and deliberately stale Shadow. Shadow was explicitly
 disabled throughout these runs; an empty cache is not evidence that
 enabled-but-absent or stale behavior is correct. The read-only denial
@@ -162,6 +162,65 @@ socket, credential, port or home bind is used. Attach under a 125-second
 outer operator deadline. Stop on any mismatch or cleanup uncertainty;
 verify terminal state and retain the original outputs before deciding
 whether another attempt is appropriate. Share only sanitized observations.
+
+### Transport, lifecycle and Shadow follow-up
+
+The [incremental probe](../../scripts/qualify_hermes_mcp_increment.py)
+uses the same pinned operating-system image and producer inputs. Its
+transport controls speak MCP directly to the real producer. They stop
+only the owned subprocess, confirm its stopped state before writing the
+test request, and distinguish a 250 ms test deadline from EOF and an
+ordinary response. A fresh process must negotiate and return the expected
+block after each injected fault. This does not claim that Hermes retries
+or replays an interrupted operation automatically. The separate
+`hermes-read` control uses the real pinned Hermes registry and reads both
+through its allowlist and through the same producer entry point.
+
+The positive and stale fixtures use Plumber's existing Shadow rebuild
+function on the task-owned fixture. The stale case changes a single
+synthetic page after indexing and freezes the graph again; it does not
+rebuild after the change. The global Shadow status can still report
+`ready`: the requested row must be rejected separately as
+`recall_freshness_unproven`. The absent case records whether normal
+startup initialized the empty external cache, then moves that cache
+aside intact before the read so the enabled-but-absent control actually
+has no database. Recall must report `recall_shadow_unavailable`; neither
+negative case may provide a substitute result. The ready check verifies
+the expected UUID, block content hash, generation 1 and stable fingerprint
+across two calls without publishing query bodies or raw excerpts.
+
+Replay each case in a fresh container using the same options above.
+Prepare a directory containing only `scripts/__init__.py`,
+`scripts/qualify_hermes_mcp.py` and
+`scripts/qualify_hermes_mcp_increment.py`. Mount the directory read-only
+at `/probe-root` instead of binding a single file at `/probe.py`. Use the
+same interpreter split, selecting Hermes's interpreter only for
+`hermes-read`. The replacement trailing arguments are:
+
+```sh
+/usr/bin/timeout --kill-after=5s 110s "$python" -I -B -c \
+  "import sys; sys.path.insert(0, '/probe-root'); from scripts.qualify_hermes_mcp_increment import main; raise SystemExit(main())" \
+  --cohort "$cohort" --case "$case"
+```
+
+Run `handshake-timeout`, `call-timeout`, `disconnect`, `shadow-absent`,
+`shadow-ready`, `shadow-stale` and `hermes-read` for each cohort. The
+probe verifies the Hermes tools subtree and lock, and the Plumber source
+subtree or installed wheel source and lock. It checks the producer
+package origin before launching code. Verify the pinned image and mount
+before execution, then capture the pre-exit process check and confirm
+the terminal container status without removing the container first.
+
+All seven final cases passed for each producer on Linux arm64: **7/7
+published wheel and 7/7 planning source**. Each final container exited
+normally after the in-container process check. The earlier blocked runs
+remain separate from the final matrix. See the
+[individual receipts](../../tests/fixtures/hermes_mcp_phase_a_receipts), the
+[environment record](../../tests/fixtures/hermes_mcp_phase_a_receipts/environment.json)
+and the [SHA-256 manifest](../../tests/fixtures/hermes_mcp_phase_a_receipts/SHA256SUMS).
+The environment record reports local checks, not third-party provenance
+attestation. Phase A remains **validating** pending independent review
+and maintainer acceptance.
 
 ## Cleanup and rollback
 
