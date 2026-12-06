@@ -121,16 +121,17 @@ Host pattern (Cursor / Claude Desktop):
 }
 ```
 
-### Hermes Agent (v1.9.6+)
+### Hermes Agent (MCP stdio)
 
-Hermes spawns the same stdio MCP server via `~/.hermes/config.yaml`. Prerequisites:
+Hermes can spawn Plumber's stdio server from a dedicated profile. Start on a
+synthetic graph with `MATRYCA_READ_ONLY=true` enforced in Plumber and only
+the required read/search tools exposed by the host. Keep handshake timing
+separate from the first graph operation: a live tool list does not prove
+retrieval, write denial, or compatibility with another version.
 
-1. Install the **host** MCP client: `uv pip install -e ".[mcp]"` inside `~/.hermes/hermes-agent`.
-2. Set `MATRYCA_MCP_ENABLED=true` and `LOGSEQ_GRAPH_PATH` in the server's `env` block.
-3. **`connect_timeout`** (handshake): **60–120 s** — covers `initialize` + `tools/list` only. MCP lifespan uses **lazy AST** (`eager_graph=False`); it does not parse the full vault before the handshake.
-4. **`timeout`** (per tool): raise for large vaults on the **first** graph tool call (cold AST load). `bootstrap_status` and `memory` reads do not trigger AST bootstrap.
-
-Verified guide: [`../integrations/hermes-agent.md`](../integrations/hermes-agent.md). Integration test: `tests/test_hermes_mcp_handshake.py`.
+See the [integration guide and historical evidence](../integrations/hermes-agent.md).
+The generic MCP SDK handshake test does not run Hermes. This integration is
+not a native plugin or automatic memory provider.
 
 ### AX robustness (v1.9.7+)
 

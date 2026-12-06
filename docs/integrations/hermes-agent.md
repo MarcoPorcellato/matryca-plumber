@@ -3,252 +3,175 @@ type: Document
 ---
 # Hermes Agent integration — compatibility report
 
-**Date:** 2026-06-07  
-**Status:** Verified working (stdio MCP, 7 tools)  
-**Test environment:** OrbStack Linux (`hermes-sandbox`), Hermes Agent v0.16.0, matryca-plumber local venv  
-**Vault:** `/mnt/mac/Users/marco1/logseq_test` (~1 106 Markdown files)
+Hermes Agent connects to Plumber as an **MCP stdio client**. This integration
+does not install a Hermes plugin, activate a MemoryProvider, or grant access
+to a personal graph. Track current verification in
+[Plumber #518](https://github.com/MarcoPorcellato/matryca-plumber/issues/518).
+The separate [Ubuntu headless result #648](https://github.com/MarcoPorcellato/matryca-plumber/issues/648)
+is not Hermes evidence.
 
-This document records a real integration session between **Hermes Agent** and **Matryca Plumber** MCP, root causes of initial failure, the working configuration, and recommended repo/doc changes so future operators do not hit the same pitfalls.
+## Historical evidence: 2026-06-07
 
----
+The [original field report](https://github.com/MarcoPorcellato/matryca-plumber/blob/6ed2965694e09c0479fdabc7194e4157e0f493d4/docs/integrations/hermes-agent.md)
+records an MCP stdio connection with Hermes Agent v0.16.0 on Linux. It reports
+seven tools but lists eight; without a retained enumeration from that session,
+the historical count is unresolved. The source-level
+[generic MCP handshake test](../../tests/test_hermes_mcp_handshake.py) expects
+eight names. It does not execute Hermes or establish retrieval, write denial,
+or current compatibility. Lazy graph loading separates handshake timing from
+the first graph operation; the historical time is not a service-level target.
 
-## Executive summary
+## Disposable read-only profile
 
-| Layer | Issue | Fix |
-|-------|--------|-----|
-| **Hermes host** | Python `mcp` SDK not installed (`hermes-agent[mcp]` extra missing) | `uv pip install -e ".[mcp]"` in `~/.hermes/hermes-agent` |
-| **Hermes config** | `connect_timeout: 60` too low before lazy bootstrap (legacy) | **60–120 s** suffices for handshake after v1.9.x lazy AST |
-| **Hermes config** | Invalid `cwd`, wrong `MATRYCA_L1_PATH` / `MATRYCA_WIKI_CONFIG` overrides | Remove overrides; rely on runtime bootstrap |
-| **Matryca Plumber** | Eager AST bootstrap blocked MCP `initialize` on large vaults | **Fixed:** MCP lifespan uses `eager_graph=False`; AST loads on first graph tool call |
-| **Operations** | Orphan `uvx matryca-plumber` processes after failed connects | Kill zombies before retry; prefer pinned local binary over `uvx` in dev |
+Use a fresh profile and a synthetic Logseq Markdown graph. Do not copy an
+operator profile, environment file, credentials, or graph. Install the exact
+Hermes and Plumber inputs into separate isolated environments during
+provisioning. Follow the [Hermes MCP guide](https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp)
+for the pinned host version; do not install into a running instance.
 
-After host-side fixes, Hermes discovered **7 MCP tools**. With **lazy AST bootstrap** (Plumber ≥ current), `tools/list` completes in **&lt; 30 s**; the first graph-mutating tool call pays the vault parse cost (see `mcp-stderr.log` telemetry).
-
----
-
-## Verified Hermes configuration
-
-Add to `~/.hermes/config.yaml`:
+Example values are paths **inside the isolated environment**, not paths for an
+existing installation:
 
 ```yaml
 mcp_servers:
-  matryca-plumber:
-    # Production / zero-install:
-    # command: uvx
-    # args: [matryca-plumber]
-
-    # Dev (faster cold start, pinned version):
-    command: /path/to/matryca-plumber/.venv/bin/matryca-plumber
+  plumber_phase_a:
+    command: /opt/plumber-stable/bin/matryca-plumber
     args: []
-
+    enabled: true
+    lazy: false
+    connect_timeout: 30
+    timeout: 15
     env:
       MATRYCA_MCP_ENABLED: "true"
-      LOGSEQ_GRAPH_PATH: /absolute/path/to/logseq/vault   # must contain pages/
-
-    enabled: true
-    timeout: 300          # per tool call
-    connect_timeout: 120  # handshake; first graph tool may take longer on large vaults
+      MATRYCA_READ_ONLY: "true"
+      LOGSEQ_GRAPH_PATH: /scratch/attempt/graph
+      MATRYCA_CACHE_PATH: /scratch/attempt/cache
+      MATRYCA_PLUMBER_LOG_PATH: /scratch/attempt/home/logs/ops.log
+      MATRYCA_LOGURU_LOG_PATH: /scratch/attempt/home/logs/runtime.log
+    tools:
+      include: [read_graph_data, search_graph]
+      resources: false
+      prompts: false
 ```
 
-### Hermes prerequisites
+The allowlist controls which tool names Hermes registers. It is not a
+per-operation security policy: a listed tool offers multiple targets or
+methods. The qualification selects exact read and search operations without
+a model, independently enforces Plumber's read-only policy, and runs with no
+network access or inherited credentials. Local stdio alone is not network
+isolation. Treat retrieved content as data, not instructions.
 
-From [Hermes MCP docs](https://hermes-agent.dev/docs/user-guide/features/mcp):
+Start with canonical or lexical reads. Do not enable semantic indexing or
+require a network service for this profile. A missing graph-local catalog
+can block some operations; provision the synthetic fixture before freezing
+its bytes. A ready external Shadow is a distinct derived-state condition,
+not a synonym for catalog readiness. Missing or stale Shadow must not be
+presented as fresh indexed content.
 
-```bash
-cd ~/.hermes/hermes-agent
-uv pip install -e ".[mcp]"
+## Phase A evidence — 2026-12-06
+
+Status: **validating**, not `compatible_verified`. These observations use
+Hermes Agent [v0.22.1](https://github.com/NousResearch/hermes-agent/releases/tag/v0.22.1),
+source `297552a9d646119871391d202509822cd86330df`, CPython 3.14.10 and MCP
+SDK 2.0.0. The execution platform was a local Linux arm64 container, not a
+native macOS, x86_64 or Windows run. The real Hermes discovery and tool
+registry ran, but no model, gateway or conversation ran.
+
+| Producer cohort | Parser | Python / MCP SDK | Producer input |
+|---|---|---|---|
+| Published 2.0.0 | 1.7.1 | 3.13.18 / 1.28.1 | [Original PyPI wheel](https://pypi.org/project/matryca-plumber/2.0.0/), SHA-256 `d3247aa1f4c2ea802c0bd94b180df61fef8d3f1faf62e0f3b920e483f74c4653` |
+| Current source at the planning baseline | 1.9.0 | 3.13.18 / 1.30.0 | [6ed2965694e09c0479fdabc7194e4157e0f493d4](https://github.com/MarcoPorcellato/matryca-plumber/tree/6ed2965694e09c0479fdabc7194e4157e0f493d4), tree `ba7031ae5878a1c346fb915afd7136a9558ecad6`; source execution, not a wheel |
+
+Both cohorts negotiated MCP protocol `2025-11-25`. The client and
+the producer run in different dependency environments. The producer
+inputs above were not modified to obtain the following observations.
+
+| Check | Published 2.0.0 | Current source |
+|---|---|---|
+| Generic MCP initialize and live inventory | Eight tools | Eight tools |
+| Hermes live intake | Only `read_graph_data`, `search_graph` | Same |
+| Canonical read and regex provenance | Expected block and `pages/Qualification Alpha.md:1`; decoy excluded | Same |
+| Direct MCP write attempts | Five `graph_read_only` denials | Same |
+| Linter | `block_refs` returned on direct MCP | Same |
+| Disabled MCP; malformed read arguments | Exit 2 with no protocol output; MCP error followed by a successful read | Same |
+| Manifest and exits, all three cases | Identical canonical graph; external cache empty; container exited 0 with no live PID | Same |
+
+Hermes connect took 3.108 / 3.336 s (published / source). Read cold/warm
+took 35.2/2.4 ms and 35.4/2.8 ms respectively; regex search cold/warm took
+4.3/3.0 ms and 4.4/3.2 ms. These are one fixture sample, not performance
+targets. Every before/after graph manifest hashed to
+`6ca0f555525e72302c2751ae78ff41f3e3e07e9914eaee38c7cac10ead95eeb7`.
+The first attempt was a harness startup failure: the packaged default
+log path was on the read-only installation. The completed runs explicitly
+redirected both supported log paths to the disposable home. The failed
+attempt is not included in the pass counts.
+
+Still open: controlled deadline/disconnect failure and cleanup, plus
+enabled-but-absent and deliberately stale Shadow. Shadow was explicitly
+disabled throughout these runs; an empty cache is not evidence that
+enabled-but-absent or stale behavior is correct. The read-only denial
+result is specific to the five operations tested. No plugin, memory
+provider, production configuration or deployment is qualified.
+
+### Reproduce the observed slice
+
+Use the [provisioning recipe](../../tests/fixtures/hermes_mcp_phase_a.Dockerfile)
+and [probe](../../scripts/qualify_hermes_mcp.py). Create a separate build
+context containing only:
+
+- `hermes/`: Git archive of the exact Hermes source above.
+- `main/`: Git archive of the exact Plumber planning source above.
+- `stable/`: `pyproject.toml`, `uv.lock` and any workspace manifests referenced
+  by that lock, from Plumber `987446b8337f7abd308a9efe4abb834ce1acdc1b`,
+  plus the exact PyPI wheel named `matryca_plumber-2.0.0-py3-none-any.whl`.
+- `uv-aarch64-unknown-linux-gnu.tar.gz`: the upstream uv 0.13.5 archive.
+
+Verify archive revisions and the hashes in the recipe before building.
+Only provisioning can reach the public dependency index. The resulting
+local image ID for these observations was
+`sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86`.
+This ID identifies the observed build, not a byte-reproducible image
+guarantee. Freeze and verify the probe before mounting it; the probe SHA-256
+was `02772334ccfddcbf58c9b91c75fe3baf90ad6b12e35a335fabd9b75b7b9efc97`.
+
+For each cohort (`stable` and `main`), use one fresh container per
+`generic`, `hermes` and `controls` invocation. Use
+`/opt/plumber-<cohort>/bin/python` for `generic` and `controls`, and
+`/opt/hermes/client/bin/python` for `hermes`. Run the generic baseline
+before Hermes. The probe creates the synthetic graph, supplies the
+arguments, checks the responses and prints one JSON observation.
+
+```sh
+docker build --platform linux/arm64 -f tests/fixtures/hermes_mcp_phase_a.Dockerfile "$inputs"
+docker create --name "$attempt" --pull never --network none --read-only --init \
+  --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
+  --pids-limit 96 --cpus 2 --memory 1g \
+  --tmpfs '/scratch:rw,nosuid,nodev,noexec,size=64m,uid=65534,gid=65534,mode=0700' \
+  --tmpfs '/tmp:rw,nosuid,nodev,noexec,size=16m' \
+  --mount "type=bind,src=$probe,dst=/probe.py,readonly" \
+  --env HOME=/scratch/attempt/home --env HERMES_HOME=/scratch/attempt/hermes \
+  --env TMPDIR=/scratch/attempt/tmp --log-driver json-file \
+  --log-opt max-size=1m --log-opt max-file=1 "$image" \
+  /usr/bin/timeout --kill-after=5s 110s "$python" -I -B /probe.py \
+  --cohort "$cohort" --client "$client"
 ```
 
-Restart Hermes or run `/reload-mcp` after config changes.
+Inspect the created container for the exact image, command, identity,
+network, mounts and limits before starting it. No device, service
+socket, credential, port or home bind is used. Attach under a 125-second
+outer operator deadline. Stop on any mismatch or cleanup uncertainty;
+verify terminal state and retain the original outputs before deciding
+whether another attempt is appropriate. Share only sanitized observations.
 
-### OrbStack / Mac filesystem
+## Cleanup and rollback
 
-When the vault lives on the Mac host, mount it in the Hermes container (see `~/.hermes/docker-compose.matryca-plumber.yml` pattern) and use **`/mnt/mac/Users/...`** paths in `LOGSEQ_GRAPH_PATH`, not macOS-only paths invisible from Linux.
+Close only the MCP connections and processes owned by the disposable test.
+Verify the process owner and terminal state; a timeout alone is not proof of
+cleanup. Do not signal processes by a broad name, restart shared services,
+or edit operational profiles. Keep sanitized receipts; retract an unmerged
+documentation/test branch without changing Plumber or deleting receipts if a
+qualification fails. Neither this procedure nor a passing handshake opts
+users into a plugin or automatic memory.
 
----
-
-## What was broken (chronological)
-
-### 1. Missing Hermes MCP client (`failed` in banner)
-
-Hermes banner showed `matryca-plumber (stdio) — failed` because `_MCP_AVAILABLE` was `False` in the Hermes venv:
-
-```
-ImportError: MCP server 'matryca-plumber' requires the 'mcp' Python SDK
-```
-
-This is **not** a Matryca Plumber bug. The host must install `hermes-agent[mcp]` even when the MCP server subprocess is launched via `uvx`.
-
-### 2. `connect_timeout` vs startup latency (historical + current)
-
-**Before lazy bootstrap:** Matryca Plumber ran **synchronous full-vault AST bootstrap** inside MCP lifespan before yielding to FastMCP. On large vaults (~1 106 files), Hermes `connect_timeout: 60` caused handshake failures.
-
-**Current behavior (lazy AST):** MCP lifespan calls `prepare_matryca_runtime(..., eager_graph=False)` — only light provisioning (L1, wiki YAML, cache dirs). The AST loads on the **first tool call** that needs the graph via `get_graph_ast_cache().get_graph()`. Hermes `initialize` + `tools/list` complete in seconds (`tests/test_hermes_mcp_handshake.py` asserts &lt; 30 s).
-
-Structured stderr telemetry when the graph loads:
-
-```
-AST cache bootstrap started    phase=start markdown_files=…
-AST cache bootstrap complete   phase=complete duration_s=… pages_indexed=…
-```
-
-Check `~/.hermes/logs/mcp-stderr.log` if the **first graph tool** is slow, not the handshake.
-
-### 3. Misconfigured path overrides
-
-Previous config set `MATRYCA_L1_PATH` and `MATRYCA_WIKI_CONFIG` under `Documents/.../LOGSEQ copy test LLM/` — a directory that was **empty** and **outside** the graph-root allowlist relative to `LOGSEQ_GRAPH_PATH`. Plumber logged:
-
-```
-MATRYCA_WIKI_CONFIG path is outside allowed roots; ignoring explicit override
-```
-
-**Recommendation:** omit these env vars unless paths are under the vault or `$HOME` per `src/utils/config_paths.py`. Runtime bootstrap creates:
-
-- `<vault>/matryca-wiki.yml`
-- `<vault>/matryca-l1/` (or sibling — see `docs/openspec/runtime-bootstrap.md`)
-
-### 4. Orphan subprocesses
-
-Each failed Hermes connect left `uvx matryca-plumber` children running (15 observed), each repeating full bootstrap and competing for I/O. Clear orphans before debugging:
-
-```bash
-pkill -f "uv tool uvx matryca-plumber"
-pkill -f "/matryca-plumber$"
-```
-
----
-
-## Verified tool surface (7 tools)
-
-After successful connect, Hermes registered:
-
-| Tool | Purpose |
-|------|---------|
-| `read_graph_data` | Pages, subtrees, L1, structural hops, dashboards |
-| `search_graph` | bm25 / semantic / regex search |
-| `mutate_graph` | OCC-safe graph writes |
-| `refactor_blocks` | Block-level refactors |
-| `run_linter` | Cognitive lint modules |
-| `store_fact` | Append durable constraints / identity facts |
-| `ingest_document` | Atomic external Markdown ingestion |
-| `import_tana` | Tana workspace JSON export → Logseq OG (`dry_run=True` default) |
-
-Implementation: `src/agent/mcp_server.py` (`register_mcp_tools`).
-
----
-
-## Hermes ↔ Plumber contract checklist
-
-| Requirement | Hermes | Matryca Plumber | Notes |
-|-------------|--------|-----------------|-------|
-| MCP transport | stdio via `mcp` Python SDK | FastMCP `run_stdio_async()` | JSON-RPC on stdin/stdout |
-| Enable gate | `MATRYCA_MCP_ENABLED=true` in `env` | `plumber_entry.py` exits with code 2 if unset | Default off (`SECURITY.md`) |
-| Graph path | `LOGSEQ_GRAPH_PATH` in `env` | Required; `os.chdir(graph_root)` in lifespan | Vault root with `pages/` |
-| CLI disambiguation | bare `matryca-plumber` argv | Routes to MCP when no CLI subcommand | Do not pass `plumber`/`status` args |
-| stderr | Hermes redirects to `~/.hermes/logs/mcp-stderr.log` | Loguru + parser warnings OK | **Never write banners to stdout** |
-| Loguru on stdio | N/A | `install_loguru_mcp_bridge()` | Prevents corrupting JSON-RPC |
-| Handshake time | `connect_timeout` ≥ 60 s (120 s recommended) | Lazy AST — no `load_directory` at lifespan | Seconds |
-| First graph tool | `timeout` per tool (default 300 s) | `load_directory` on first `get_graph()` | Vault-size dependent |
-
----
-
-## Recommendations for matryca-plumber repo
-
-### Documentation (high priority)
-
-1. **Add this file** to README Documentation Map and `docs/openspec/README.md`.
-2. **`.env.example`** — add commented Hermes block:
-   ```env
-   # Hermes Agent (~/.hermes/config.yaml mcp_servers.matryca-plumber.env)
-   # MATRYCA_MCP_ENABLED=true
-   # LOGSEQ_GRAPH_PATH=/absolute/path/to/vault
-   ```
-3. **`CONTRIBUTING.md`** — link Hermes as a second MCP host beside Claude Desktop/Cursor.
-4. **`SECURITY.md`** — mention Hermes explicitly in MCP trust-boundary section.
-
-### Configuration guidance for operators
-
-**Do not confuse handshake timeout with tool timeout.**
-
-| Setting | What it covers | Recommended |
-|---------|----------------|-------------|
-| **`connect_timeout`** | Hermes **handshake** only: subprocess spawn, MCP `initialize`, `tools/list` | **60–120 s** (lazy AST — vault size does not affect handshake) |
-| **`timeout`** | Each **tool call** after connect | **300 s** default; raise for large vaults on the **first** graph tool (cold AST parse) |
-
-| Scenario | `command` | `connect_timeout` | `timeout` (first graph tool) |
-|----------|-----------|---------------------|------------------------------|
-| End users / PyPI | `uvx` + `args: [matryca-plumber]` | 120 s | 300 s+; scale with vault |
-| Developers | `.venv/bin/matryca-plumber` | 120 s | same |
-| Small test vault (<100 pages) | either | 60 s | 120 s often enough |
-
-**Tool-timeout rule of thumb (not `connect_timeout`):** on OrbStack/Mac mounts, budget **`timeout` ≥ (pages + journals) × ~0.2 s** for the first graph-mutating or graph-reading tool after connect. Measure once per vault; subsequent calls reuse the in-memory AST cache.
-
-**No AST required for:** `read_graph_data` / `bootstrap_status`, `read_graph_data` / `memory` — safe to call immediately after handshake.
-
-### Code / architecture (implemented)
-
-1. **Lazy AST bootstrap** — `prepare_matryca_runtime(..., eager_graph=False)` in MCP lifespan; `GraphAstCache.bootstrap()` on first `get_graph()` (thread-safe `RLock`).
-2. **Startup telemetry on stderr** — `AST cache bootstrap started|complete` with `markdown_files`, `duration_s`, `pages_indexed`.
-3. **Integration test** — `tests/test_hermes_mcp_handshake.py` asserts `tools/list` within 30 s on a tiny fixture graph.
-
-### Anti-patterns to document
-
-- Do **not** set `MATRYCA_L1_PATH` / `MATRYCA_WIKI_CONFIG` to paths outside allowlist.
-- Do **not** use `cwd: /opt/data` (or any missing directory) — Hermes MCP reference does not define `cwd` for stdio; it may be ignored.
-- Do **not** rely on Hermes standard install including `[mcp]` unless `uv pip install -e ".[all]"` was used.
-
----
-
-## Test procedure (repeatable)
-
-```bash
-# 1. Hermes MCP client
-cd ~/.hermes/hermes-agent && uv pip install -e ".[mcp]"
-
-# 2. Kill orphans
-pkill -f "matryca-plumber" || true
-
-# 3. Probe (from hermes-agent repo, adjust paths)
-.venv/bin/python - <<'PY'
-import asyncio, sys, time
-sys.path.insert(0, ".")
-from tools.mcp_tool import _connect_server, _load_mcp_config, _ensure_mcp_loop, _run_on_mcp_loop, _stop_mcp_loop
-cfg = _load_mcp_config()["matryca-plumber"]
-async def t():
-    t0 = time.time()
-    s = await asyncio.wait_for(_connect_server("matryca-plumber", cfg), timeout=cfg["connect_timeout"])
-    print(f"OK in {time.time()-t0:.1f}s:", [x.name for x in s._tools])
-    await s.shutdown()
-_ensure_mcp_loop()
-_run_on_mcp_loop(t(), timeout=400)
-_stop_mcp_loop()
-PY
-
-# 4. Hermes UI — banner should show:
-#    matryca-plumber (stdio) — 7 tool(s)
-```
-
----
-
-## Related documents
-
-| Document | Relevance |
-|----------|-----------|
-| [`docs/openspec/agent-ax-robustness.md`](../openspec/agent-ax-robustness.md) | v1.9.7+ lenient page titles & safe `write_outline` for local LLMs on Hermes |
-| [`docs/openspec/agent-dx.md`](../openspec/agent-dx.md) | Lists Hermes as external agent surface |
-| [`docs/openspec/runtime-bootstrap.md`](../openspec/runtime-bootstrap.md) | What runs at MCP lifespan start |
-| [`SECURITY.md`](../../SECURITY.md) | `MATRYCA_MCP_ENABLED` gate |
-| [`src/plumber_entry.py`](../../src/plumber_entry.py) | CLI vs MCP stdio routing |
-| [Hermes MCP guide](https://hermes-agent.dev/docs/guides/use-mcp-with-hermes) | Host-side setup |
-| [Hermes MCP config reference](https://hermes-agent.dev/docs/reference/mcp-config-reference) | `connect_timeout`, `env`, `command` |
-
----
-
-## Changelog entry (suggested)
-
-```markdown
-### Integrations
-- Document Hermes Agent MCP integration (`docs/integrations/hermes-agent.md`):
-  verified 7-tool stdio handshake; require `connect_timeout` ≥ vault bootstrap time
-  and `hermes-agent[mcp]` on the host.
-```
+See [operator security boundaries](../../SECURITY.md) and
+[agent onboarding](../openspec/agent-onboarding.md).
