@@ -1,6 +1,6 @@
 {
   "attempt_set": "v1",
-  "container_id": "8ce0e7644091d53e04d20a4b8b8ab88a4afb1d47ac97e337d5fc68efbc3904a1",
+  "attempt_id": "hist-023",
   "image": "sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86",
   "exact_container_admission_verified": true,
   "terminal": {
@@ -14,7 +14,6 @@
     "child_exit_codes": [],
     "cohort": "stable",
     "error_category": "owned_cleanup_unproven",
-    "error_type": "ValueError",
     "graph_before_sha256": "6ca0f555525e72302c2751ae78ff41f3e3e07e9914eaee38c7cac10ead95eeb7",
     "graph_provision_sha256": "6ca0f555525e72302c2751ae78ff41f3e3e07e9914eaee38c7cac10ead95eeb7",
     "identity": {

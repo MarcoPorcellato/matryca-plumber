@@ -44,7 +44,7 @@ mcp_servers:
     env:
       MATRYCA_MCP_ENABLED: "true"
       MATRYCA_READ_ONLY: "true"
-      LOGSEQ_GRAPH_PATH: /scratch/attempt/graph
+      LOGSEQ_GRAPH_PATH: /qualification-graph
       MATRYCA_CACHE_PATH: /scratch/attempt/cache
       MATRYCA_PLUMBER_LOG_PATH: /scratch/attempt/home/logs/ops.log
       MATRYCA_LOGURU_LOG_PATH: /scratch/attempt/home/logs/runtime.log
@@ -64,7 +64,9 @@ isolation. Treat retrieved content as data, not instructions.
 Start with canonical or lexical reads. Do not enable semantic indexing or
 require a network service for this profile. A missing graph-local catalog
 can block some operations; provision the synthetic fixture before freezing
-its bytes. A ready external Shadow is a distinct derived-state condition,
+its bytes. Bind the synthetic graph read-only; keep the disposable cache,
+home, temporary files and logs outside that mount. A ready external
+Shadow is a distinct derived-state condition,
 not a synonym for catalog readiness. Missing or stale Shadow must not be
 presented as fresh indexed content.
 
@@ -92,7 +94,7 @@ inputs above were not modified to obtain the following observations.
 | Hermes live intake | Only `read_graph_data`, `search_graph` | Same |
 | Canonical read and regex provenance | Expected block and `pages/Qualification Alpha.md:1`; decoy excluded | Same |
 | Direct MCP write attempts | Five `graph_read_only` denials | Same |
-| Linter | `block_refs` returned on direct MCP | Same |
+| Linter | `block_refs` returned on direct MCP; initial check was not semantic | Same |
 | Disabled MCP; malformed read arguments | Exit 2 with no protocol output; MCP error followed by a successful read | Same |
 | Manifest and exits, all three cases | Identical canonical graph; external cache empty; container exited 0 with no live PID | Same |
 
@@ -112,6 +114,10 @@ disabled throughout these runs; an empty cache is not evidence that
 enabled-but-absent or stale behavior is correct. The read-only denial
 result is specific to the five operations tested. No plugin, memory
 provider, production configuration or deployment is qualified.
+The historical graph directory was writable; matching before/after
+manifests establish final invariance, not filesystem-enforced protection
+or the absence of transient writes. The separate hardened profile below
+adds this protection without retroactively changing the earlier evidence.
 
 ### Reproduce the observed slice
 
@@ -185,9 +191,16 @@ rebuild after the change. The global Shadow status can still report
 startup initialized the empty external cache, then moves that cache
 aside intact before the read so the enabled-but-absent control actually
 has no database. Recall must report `recall_shadow_unavailable`; neither
-negative case may provide a substitute result. The ready check verifies
-the expected UUID, block content hash, generation 1 and stable fingerprint
-across two calls without publishing query bodies or raw excerpts.
+negative case may provide a substitute result. For the requested page,
+the freshness check resolves the indexed path and compares its current
+file size in bytes and nanosecond mtime (`st_mtime_ns`) to the stored
+values. It does not hash the current canonical file or rule out a
+same-size edit with a preserved or restored mtime. The ready check
+verifies the expected UUID, the hash of the returned indexed block,
+generation 1 and an unchanged fingerprint across two calls. It does not
+bind those bytes to the current canonical file. Retrieval-time validation
+of content, generation and hash is a requirement for Phase C, not a
+Phase A claim.
 
 Replay each case in a fresh container using the same options above.
 Prepare a directory containing only `scripts/__init__.py`,
@@ -221,6 +234,52 @@ and the [SHA-256 manifest](../../tests/fixtures/hermes_mcp_phase_a_receipts/SHA2
 The environment record reports local checks, not third-party provenance
 attestation. Phase A remains **validating** pending independent review
 and maintainer acceptance.
+
+### Filesystem-enforced read-only follow-up
+
+The [strengthened probe](../../scripts/qualify_hermes_mcp_readonly.py)
+uses the same pinned image and producer inputs on Linux arm64. Provision
+the fixture outside the container using `create_readonly_fixture()`;
+give the synthetic sentinel write permission so Unix file permissions
+cannot substitute for the read-only mount. Compute the fixture manifest
+digest before startup. The intentionally unresolved reference lives in
+a sibling block, so a response containing the whole page is not a valid
+block excerpt. The derived-state cache is separate and writable; only
+the pre-provisioned fixture catalog travels inside the read-only graph.
+
+Reuse the earlier containment options with two nonrecursive read-only
+binds: the four probe files at `/probe-root`, and the separately
+provisioned graph at `/qualification-graph`. Include the three earlier
+probe files and `scripts/qualify_hermes_mcp_readonly.py` in the first
+bind. Inspect both mounts, image, argv and resource limits before start.
+The probe verifies the exact mount, the kernel read-only flag and absence
+of nested mounts. Opening the existing sentinel for append must return
+`EROFS`; it does not write to the sentinel even if the mount is wrong.
+Separate scratch controls must actually create and read a file in
+cache, home, Hermes home, temporary and log directories.
+
+Use the same interpreter split: the producer's Python for `direct` and
+Hermes's Python for `hermes`. With the same outer deadline, append:
+
+```sh
+/usr/bin/timeout --kill-after=5s 110s "$python" -I -B -c \
+  "import sys; sys.path.insert(0, '/probe-root'); from scripts.qualify_hermes_mcp_readonly import main; raise SystemExit(main())" \
+  --cohort "$cohort" --client "$client" --fixture-sha256 "$fixture_sha256"
+```
+
+The exact block page, UUID and excerpt and the regex file/line were proved
+in four fresh runs: direct MCP and real Hermes against the original wheel,
+then the same two clients against the planning source. Direct MCP also
+verified one expected unresolved reference and five explicit
+`graph_read_only` application denials for **each** producer. A filesystem
+error cannot satisfy an application-denial assertion. All four had the
+same before/after graph manifest, passed the in-container owned-process
+check before exit, and exited with no live container PID.
+
+The [resolution dossier](hermes-phase-a-resolution.md) binds these runs
+to the historical attempt ledger, source checks and remaining limits.
+The strengthened profile does not rerun or supersede the distinct
+historical Shadow or transport observations.
 
 ## Cleanup and rollback
 

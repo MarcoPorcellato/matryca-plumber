@@ -1,6 +1,6 @@
 {
   "attempt_set": "v1",
-  "container_id": "5d8c723c1956459df7fc588c7dad9af8d4b14b280b693e9b2cf551655e5b1788",
+  "attempt_id": "hist-009",
   "image": "sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86",
   "exact_container_admission_verified": true,
   "terminal": {
@@ -16,7 +16,6 @@
     ],
     "cohort": "main",
     "error_category": "shadow_status",
-    "error_type": "ValueError",
     "graph_before_sha256": "6ca0f555525e72302c2751ae78ff41f3e3e07e9914eaee38c7cac10ead95eeb7",
     "graph_provision_sha256": "6ca0f555525e72302c2751ae78ff41f3e3e07e9914eaee38c7cac10ead95eeb7",
     "identity": {

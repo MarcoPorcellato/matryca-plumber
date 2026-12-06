@@ -1,6 +1,6 @@
 {
   "attempt_set": "v3",
-  "container_id": "23d88646b0793fd27e9cb43bc04703414b69a53027eb12e97743018f0a0c5bae",
+  "attempt_id": "hist-018",
   "image": "sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86",
   "exact_container_admission_verified": true,
   "terminal": {

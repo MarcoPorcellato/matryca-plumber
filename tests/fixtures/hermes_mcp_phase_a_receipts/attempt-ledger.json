@@ -1,0 +1,100 @@
+{
+  "schema": "hermes-phase-a-attempt-ledger/v1",
+  "status": "validating",
+  "historical": {
+    "containers": 47,
+    "final": 24,
+    "superseded": 13,
+    "blocked": 10,
+    "final_denominators": {
+      "baseline": 6,
+      "incremental": 14,
+      "ordinary": 4
+    }
+  },
+  "strengthened": {
+    "containers": 4,
+    "final": 4,
+    "superseded": 0,
+    "blocked": 0,
+    "attempts": [
+      {
+        "attempt_id": "ro-001",
+        "cohort": "stable",
+        "client": "direct",
+        "outcome": "final",
+        "exit_code": 0
+      },
+      {
+        "attempt_id": "ro-002",
+        "cohort": "stable",
+        "client": "hermes",
+        "outcome": "final",
+        "exit_code": 0
+      },
+      {
+        "attempt_id": "ro-003",
+        "cohort": "main",
+        "client": "direct",
+        "outcome": "final",
+        "exit_code": 0
+      },
+      {
+        "attempt_id": "ro-004",
+        "cohort": "main",
+        "client": "hermes",
+        "outcome": "final",
+        "exit_code": 0
+      }
+    ]
+  },
+  "historical_attempts": [
+    {"attempt_id":"hist-001","profile":"incremental","variant":"v1","cohort":"main","case":"call-timeout","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-002","profile":"incremental","variant":"v3","cohort":"main","case":"call-timeout","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-003","profile":"incremental","variant":"v1","cohort":"main","case":"disconnect","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-004","profile":"incremental","variant":"v3","cohort":"main","case":"disconnect","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-005","profile":"incremental","variant":"v1","cohort":"main","case":"handshake-timeout","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-006","profile":"incremental","variant":"v3","cohort":"main","case":"handshake-timeout","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-007","profile":"incremental","variant":"v1","cohort":"main","case":"hermes-read","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-008","profile":"incremental","variant":"v3","cohort":"main","case":"hermes-read","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-009","profile":"incremental","variant":"v1","cohort":"main","case":"shadow-absent","outcome":"blocked","exit_code":2,"reason":"shadow_status"},
+    {"attempt_id":"hist-010","profile":"incremental","variant":"v3","cohort":"main","case":"shadow-absent","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-011","profile":"incremental","variant":"v1","cohort":"main","case":"shadow-ready","outcome":"blocked","exit_code":2,"reason":"owned_cleanup_unproven"},
+    {"attempt_id":"hist-012","profile":"incremental","variant":"v3","cohort":"main","case":"shadow-ready","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-013","profile":"incremental","variant":"v1","cohort":"main","case":"shadow-stale","outcome":"blocked","exit_code":2,"reason":"owned_cleanup_unproven"},
+    {"attempt_id":"hist-014","profile":"incremental","variant":"v3","cohort":"main","case":"shadow-stale","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-015","profile":"incremental","variant":"v1","cohort":"stable","case":"call-timeout","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-016","profile":"incremental","variant":"v3","cohort":"stable","case":"call-timeout","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-017","profile":"incremental","variant":"v1","cohort":"stable","case":"disconnect","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-018","profile":"incremental","variant":"v3","cohort":"stable","case":"disconnect","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-019","profile":"incremental","variant":"v1","cohort":"stable","case":"handshake-timeout","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-020","profile":"incremental","variant":"v3","cohort":"stable","case":"handshake-timeout","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-021","profile":"incremental","variant":"v1","cohort":"stable","case":"hermes-read","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-022","profile":"incremental","variant":"v3","cohort":"stable","case":"hermes-read","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-023","profile":"incremental","variant":"v1","cohort":"stable","case":"shadow-absent","outcome":"blocked","exit_code":2,"reason":"owned_cleanup_unproven"},
+    {"attempt_id":"hist-024","profile":"incremental","variant":"v3","cohort":"stable","case":"shadow-absent","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-025","profile":"incremental","variant":"v1","cohort":"stable","case":"shadow-ready","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-026","profile":"incremental","variant":"v3","cohort":"stable","case":"shadow-ready","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-027","profile":"incremental","variant":"v1","cohort":"stable","case":"shadow-stale","outcome":"blocked","exit_code":2,"reason":"owned_cleanup_unproven"},
+    {"attempt_id":"hist-028","profile":"incremental","variant":"v3","cohort":"stable","case":"shadow-stale","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-029","profile":"baseline","variant":"v4","cohort":"main","case":"controls","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-030","profile":"baseline","variant":"v2","cohort":"main","case":"generic","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-031","profile":"baseline","variant":"v4","cohort":"main","case":"generic","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-032","profile":"baseline","variant":"v2","cohort":"main","case":"hermes","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-033","profile":"baseline","variant":"v4","cohort":"main","case":"hermes","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-034","profile":"ordinary","variant":"v1","cohort":"main","case":"shadow-absent","outcome":"blocked","exit_code":2,"reason":"rpc_response"},
+    {"attempt_id":"hist-035","profile":"ordinary","variant":"v2","cohort":"main","case":"shadow-absent","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-036","profile":"ordinary","variant":"v1","cohort":"main","case":"shadow-stale","outcome":"blocked","exit_code":2,"reason":"rpc_response"},
+    {"attempt_id":"hist-037","profile":"ordinary","variant":"v2","cohort":"main","case":"shadow-stale","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-038","profile":"ordinary","variant":"v1","cohort":"stable","case":"shadow-absent","outcome":"blocked","exit_code":2,"reason":"rpc_response"},
+    {"attempt_id":"hist-039","profile":"ordinary","variant":"v2","cohort":"stable","case":"shadow-absent","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-040","profile":"ordinary","variant":"v1","cohort":"stable","case":"shadow-stale","outcome":"blocked","exit_code":2,"reason":"rpc_response"},
+    {"attempt_id":"hist-041","profile":"ordinary","variant":"v2","cohort":"stable","case":"shadow-stale","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-042","profile":"baseline","variant":"v4","cohort":"stable","case":"controls","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-043","profile":"baseline","variant":"v2","cohort":"stable","case":"generic","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-044","profile":"baseline","variant":"v4","cohort":"stable","case":"generic","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-045","profile":"baseline","variant":"v2","cohort":"stable","case":"hermes","outcome":"superseded","exit_code":0},
+    {"attempt_id":"hist-046","profile":"baseline","variant":"v4","cohort":"stable","case":"hermes","outcome":"final","exit_code":0},
+    {"attempt_id":"hist-047","profile":"baseline","variant":"v1","cohort":"stable","case":"raw","outcome":"blocked","exit_code":2,"reason":"startup_log_path_read_only"}
+  ]
+}

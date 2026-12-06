@@ -1,6 +1,6 @@
 {
   "attempt_set": "v1",
-  "container_id": "2a60a24ffd814751fc9d18e156f5f01b3b98aed8f0f2416b30ff1a2785e8bd61",
+  "attempt_id": "hist-013",
   "image": "sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86",
   "exact_container_admission_verified": true,
   "terminal": {
@@ -14,7 +14,6 @@
     "child_exit_codes": [],
     "cohort": "main",
     "error_category": "owned_cleanup_unproven",
-    "error_type": "ValueError",
     "identity": {
       "hermes_lock_sha256": "16300cf807347b7fcfa3c19963f5fe950913fdb3e41e3c649ea724bc7dc997da",
       "hermes_revision": "297552a9d646119871391d202509822cd86330df",
