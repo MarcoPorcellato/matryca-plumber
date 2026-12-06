@@ -1,0 +1,50 @@
+{
+  "schema": "hermes-phase-a-environment/v1",
+  "status": "validating",
+  "baseline_pr": 693,
+  "baseline_head": "562ecbea24f7ae4ba6de950a4a79a795b7da6533",
+  "baseline_tree": "09e5c6c816c7ac22bfee19fb5352a2638661c5c3",
+  "observed_at": "2026-12-06",
+  "container_image": "sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86",
+  "image_role": "Local inspected image; not upstream attestation or byte reproducibility claim",
+  "probe_files_sha256": {
+    "scripts/__init__.py": "48fe89906c2da50fe2cfabca4e42f8854e8de1bb1b2211387b957cfba0dad920",
+    "scripts/qualify_hermes_mcp.py": "02772334ccfddcbf58c9b91c75fe3baf90ad6b12e35a335fabd9b75b7b9efc97",
+    "scripts/qualify_hermes_mcp_increment.py": "0587a771a5c7ef6531e77c54af2ec074a7d003dcbc58a4647049aa870ced0612"
+  },
+  "outer": {
+    "network": "none",
+    "user": "65534:65534",
+    "read_only_root": true,
+    "init": true,
+    "privileged": false,
+    "capabilities_dropped": "ALL",
+    "no_new_privileges": true,
+    "cpus": 2,
+    "memory_bytes": 1073741824,
+    "pids": 96,
+    "scratch_bytes": 67108864,
+    "tmp_bytes": 16777216,
+    "host_bind": "read-only, only the three probe files",
+    "deadline_seconds": 125,
+    "inner_deadline_seconds": 110,
+    "inner_kill_grace_seconds": 5
+  },
+  "cohorts": {
+    "stable": "Original PyPI wheel 2.0.0, Parser 1.7.1, CPython 3.13.18, MCP 1.28.1",
+    "main": "Source 6ed2965694e09c0479fdabc7194e4157e0f493d4, Parser 1.9.0, CPython 3.13.18, MCP 1.30.0",
+    "hermes": "Source 297552a9d646119871391d202509822cd86330df, CPython 3.14.10, MCP 2.0.0"
+  },
+  "history": {
+    "first_probe_sha256": "fbea6a0f885d33bb6763c890958fa7fa9c60872246c58e1e4f770c0f44073ad9",
+    "first_blocked_attempts": "Retained separately; never included in final matrix",
+    "intermediate_probe_sha256": "019dc34fd6154f00cd6557880fc6705ef130472688180f515adba24718541079",
+    "intermediate_probe_executed": false
+  },
+  "opt_engine": {
+    "client": "29.8.2",
+    "server": "29.8.2",
+    "os": "linux",
+    "architecture": "arm64"
+  }
+}

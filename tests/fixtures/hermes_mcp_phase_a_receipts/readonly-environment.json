@@ -1,0 +1,72 @@
+{
+  "schema": "hermes-phase-a-readonly-environment/v1",
+  "status": "validating",
+  "historical_candidate": {
+    "head": "03af8ecc254f5e2b1beff3f7b208be45ac7675c4",
+    "tree": "d65472a05cd4791902ca566e217af333faea2852"
+  },
+  "observed_at": "2026-12-06",
+  "engine": {
+    "client": "29.8.2",
+    "server": "29.8.2",
+    "os": "linux",
+    "architecture": "arm64"
+  },
+  "container_image": "sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86",
+  "outer": {
+    "network": "none",
+    "user": "65534:65534",
+    "read_only_root": true,
+    "init": true,
+    "privileged": false,
+    "capabilities_dropped": "ALL",
+    "no_new_privileges": true,
+    "cpus": 2,
+    "memory_bytes": 1073741824,
+    "pids": 96,
+    "scratch_bytes": 67108864,
+    "tmp_bytes": 16777216,
+    "host_bind": "two nonrecursive read-only binds: probe files and external synthetic fixture",
+    "deadline_seconds": 125,
+    "inner_deadline_seconds": 110,
+    "inner_kill_grace_seconds": 5
+  },
+  "fixture_sha256": "49bcc549b5ef03b0574e33579267dcc966e1747ee4eb48ba2b75667975728796",
+  "probe_files_sha256": {
+    "scripts/__init__.py": "48fe89906c2da50fe2cfabca4e42f8854e8de1bb1b2211387b957cfba0dad920",
+    "scripts/qualify_hermes_mcp.py": "02772334ccfddcbf58c9b91c75fe3baf90ad6b12e35a335fabd9b75b7b9efc97",
+    "scripts/qualify_hermes_mcp_increment.py": "0587a771a5c7ef6531e77c54af2ec074a7d003dcbc58a4647049aa870ced0612",
+    "scripts/qualify_hermes_mcp_readonly.py": "94bcd7bd0e95a7b0d080e92026324277e9678372edf619628a07ae82632c4a26"
+  },
+  "cohorts": {
+    "stable": "Original PyPI wheel 2.0.0, Parser 1.7.1, CPython 3.13.18, MCP 1.28.1",
+    "main": "Source 6ed2965694e09c0479fdabc7194e4157e0f493d4, Parser 1.9.0, CPython 3.13.18, MCP 1.30.0",
+    "hermes": "Source 297552a9d646119871391d202509822cd86330df, CPython 3.14.10, MCP 2.0.0"
+  },
+  "source_selection": {
+    "main": {
+      "commit": "6ed2965694e09c0479fdabc7194e4157e0f493d4",
+      "tree": "ba7031ae5878a1c346fb915afd7136a9558ecad6",
+      "files": 1068
+    },
+    "hermes": {
+      "commit": "297552a9d646119871391d202509822cd86330df",
+      "tree": "594dbad6e462ce309327062c22b66af78406920e",
+      "files": 19680,
+      "crlf_checkout_files": 38
+    },
+    "stable": {
+      "commit": "987446b8337f7abd308a9efe4abb834ce1acdc1b",
+      "project_manifests_sha256": {
+        "pyproject.toml": "bd10d394c9e593967c5ca66fd22e913fc1cb1da4ac5c82e8dbaba2c836575c88",
+        "uv.lock": "1f30432ca26c140ea1934b19358b28e888aa926e942ed7b85c738d58673f686d"
+      },
+      "pypi_wheel_sha256": "d3247aa1f4c2ea802c0bd94b180df61fef8d3f1faf62e0f3b920e483f74c4653"
+    }
+  },
+  "runtime_source_manifests": {
+    "main": "90ef55c72f6c00c8b23dcbb77b61f8773cdb0ef78e56f769df97ee34da185acc",
+    "hermes": "884b484d898dfad0b27b2a46da9554e21826dbab1a7228819bcfaa1aab6ac73b"
+  },
+  "dependency_attestation": "Not established: retained lock and observed identities are not a complete dependency provenance attestation."
+}

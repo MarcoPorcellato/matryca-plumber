@@ -1,0 +1,54 @@
+{
+  "attempt_id": "ro-004",
+  "environment": "readonly-environment.json",
+  "container_terminal": {
+    "status": "exited",
+    "exit_code": 0,
+    "child_reaped": true,
+    "oom_killed": false
+  },
+  "observation": {
+    "cleanup_before_exit": true,
+    "client": "hermes",
+    "cohort": "main",
+    "filesystem_write": "EROFS",
+    "graph_after_sha256": "49bcc549b5ef03b0574e33579267dcc966e1747ee4eb48ba2b75667975728796",
+    "graph_before_sha256": "49bcc549b5ef03b0574e33579267dcc966e1747ee4eb48ba2b75667975728796",
+    "identity": {
+      "hermes_lock_sha256": "16300cf807347b7fcfa3c19963f5fe950913fdb3e41e3c649ea724bc7dc997da",
+      "hermes_revision": "297552a9d646119871391d202509822cd86330df",
+      "hermes_tools_sha256": "c5882b432cc1e8f0cd57acd12e68939388ac06d2410e0297f301cb004e071154",
+      "producer_input_sha256": "01bf5126b1b46c96a4b1edb40507464fc1decc6739c974eb25881fd858fed25c",
+      "producer_lock_sha256": "6e28f42d2232a19c35dff9cb9378d949944d763147010b2fdb95e8f1e6e3579a",
+      "producer_revision": "6ed2965694e09c0479fdabc7194e4157e0f493d4",
+      "verified_full_runtime_source_trees": {
+        "hermes": {
+          "files": 19680,
+          "manifest_sha256": "884b484d898dfad0b27b2a46da9554e21826dbab1a7228819bcfaa1aab6ac73b"
+        },
+        "plumber_main": {
+          "files": 1068,
+          "manifest_sha256": "90ef55c72f6c00c8b23dcbb77b61f8773cdb0ef78e56f769df97ee34da185acc"
+        }
+      }
+    },
+    "profile": "filesystem_read_only",
+    "protocol": "2025-11-25",
+    "reads": [
+      "block_page_uuid_excerpt",
+      "regex_path_line"
+    ],
+    "registered_tools": [
+      "read_graph_data",
+      "search_graph"
+    ],
+    "status": "observations_complete",
+    "writable_controls": [
+      "cache",
+      "home",
+      "hermes",
+      "tmp",
+      "home/logs"
+    ]
+  }
+}

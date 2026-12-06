@@ -580,6 +580,24 @@
       "classification": "active"
     },
     {
+      "path": "docs/integrations/hermes-phase-a-resolution.md",
+      "type": "Guide",
+      "title": "Hermes MCP Phase A — correction and qualification record",
+      "description": "---",
+      "classification": "active",
+      "audience": [
+        "maintainer",
+        "contributor"
+      ],
+      "surface_class": "concept-candidate",
+      "canonical_for": null,
+      "owner": "core-runtime",
+      "destination": "docs/knowledge/guides/",
+      "action": "migrate",
+      "supersedes": [],
+      "notes": ""
+    },
+    {
       "path": "docs/log.md",
       "type": "Archive",
       "title": "Matryca Plumber documentation log",

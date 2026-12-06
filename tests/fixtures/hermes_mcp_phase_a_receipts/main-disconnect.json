@@ -1,0 +1,41 @@
+{
+  "attempt_set": "v3",
+  "attempt_id": "hist-004",
+  "image": "sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86",
+  "exact_container_admission_verified": true,
+  "terminal": {
+    "status": "exited",
+    "pid": 0,
+    "exit_code": 0,
+    "oom_killed": false
+  },
+  "observation": {
+    "case": "disconnect",
+    "child_exit_codes": [
+      -9,
+      0
+    ],
+    "cleanup_before_exit": true,
+    "cohort": "main",
+    "fault": "eof",
+    "fresh_connection_read": true,
+    "graph_after_sha256": "6ca0f555525e72302c2751ae78ff41f3e3e07e9914eaee38c7cac10ead95eeb7",
+    "graph_before_sha256": "6ca0f555525e72302c2751ae78ff41f3e3e07e9914eaee38c7cac10ead95eeb7",
+    "graph_provision_sha256": "6ca0f555525e72302c2751ae78ff41f3e3e07e9914eaee38c7cac10ead95eeb7",
+    "identity": {
+      "hermes_lock_sha256": "16300cf807347b7fcfa3c19963f5fe950913fdb3e41e3c649ea724bc7dc997da",
+      "hermes_revision": "297552a9d646119871391d202509822cd86330df",
+      "hermes_tools_sha256": "c5882b432cc1e8f0cd57acd12e68939388ac06d2410e0297f301cb004e071154",
+      "producer_input_sha256": "01bf5126b1b46c96a4b1edb40507464fc1decc6739c974eb25881fd858fed25c",
+      "producer_lock_sha256": "6e28f42d2232a19c35dff9cb9378d949944d763147010b2fdb95e8f1e6e3579a",
+      "producer_revision": "6ed2965694e09c0479fdabc7194e4157e0f493d4"
+    },
+    "protocol": "2025-11-25",
+    "runtime": {
+      "machine": "aarch64",
+      "mcp": "1.30.0",
+      "python": "3.13.18"
+    },
+    "status": "observations_complete"
+  }
+}

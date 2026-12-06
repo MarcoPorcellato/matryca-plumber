@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Changed
+
+- **MCP operator guidance** — separate historical host observations from current
+  qualification and document the disposable read-only profile and owned cleanup.
+
 ## [2.1.0]
 
 Target scope: ordinary Logseq OG/Markdown CLI, MCP and Shadow operation on
