@@ -48,6 +48,42 @@
       }
     ]
   },
+  "strict_response_attempts": {
+    "containers": 4,
+    "final": 0,
+    "superseded": 0,
+    "blocked": 4,
+    "attempts": [
+      {
+        "attempt_id": "ro-005",
+        "cohort": "stable",
+        "client": "direct",
+        "outcome": "blocked",
+        "exit_code": 2
+      },
+      {
+        "attempt_id": "ro-006",
+        "cohort": "stable",
+        "client": "hermes",
+        "outcome": "blocked",
+        "exit_code": 2
+      },
+      {
+        "attempt_id": "ro-007",
+        "cohort": "main",
+        "client": "direct",
+        "outcome": "blocked",
+        "exit_code": 2
+      },
+      {
+        "attempt_id": "ro-008",
+        "cohort": "main",
+        "client": "hermes",
+        "outcome": "blocked",
+        "exit_code": 2
+      }
+    ]
+  },
   "historical_attempts": [
     {"attempt_id":"hist-001","profile":"incremental","variant":"v1","cohort":"main","case":"call-timeout","outcome":"superseded","exit_code":0},
     {"attempt_id":"hist-002","profile":"incremental","variant":"v3","cohort":"main","case":"call-timeout","outcome":"final","exit_code":0},

@@ -13,8 +13,14 @@ import os
 import re
 import stat
 import sys
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+from types import ModuleType
 from typing import Any
+from unittest.mock import patch
+
+from pydantic import BaseModel
 
 from scripts import qualify_hermes_mcp as base
 from scripts import qualify_hermes_mcp_increment as increment
@@ -39,6 +45,9 @@ _EXPECTED_TREES = {
 _ERRORS = {
     "block_contract",
     "lint_contract",
+    "regex_contract",
+    "mcp_result_envelope",
+    "hermes_result_envelope",
     "fixture_identity",
     "fixture_symlink",
     "mount_not_read_only",
@@ -89,21 +98,112 @@ def require_block(payload: object) -> None:
 
 
 def require_lint(payload: object) -> None:
-    lines = payload.splitlines() if isinstance(payload, str) else []
-    prefix = "# Block reference lint (`((uuid))`)"
-    finding = f"- `pages/{base._TITLE}.md` — `(({_UNRESOLVED}))` — **unresolved**"
-    sections = [line for line in lines if line.startswith("- `")]
-    base._require(
-        bool(lines)
-        and lines[0] == prefix
-        and lines.count("## Findings") == 1
-        and sum(line.startswith("- **Issues:**") for line in lines) == 1
-        and sum(line.startswith("- **Block refs parsed:**") for line in lines) == 1
-        and "- **Issues:** 1" in lines
-        and "- **Block refs parsed:** 1" in lines
-        and sections == [finding],
-        "lint_contract",
+    # Both pinned producers render three files, five nodes and one unresolved reference.
+    expected = (
+        "# Block reference lint (`((uuid))`)\n\n"
+        "- **Pages scanned:** 3\n"
+        "- **Distinct block nodes indexed:** 5\n"
+        "- **Block refs parsed:** 1\n"
+        "- **Issues:** 1\n\n"
+        "## Findings\n\n"
+        f"- `pages/{base._TITLE}.md` — `(({_UNRESOLVED}))` — **unresolved**\n\n"
+        "_Note: structural lint via `LogseqGraph.get_broken_references()`; "
+        "journals and non-indexed paths follow parser discovery rules._"
     )
+    base._require(isinstance(payload, str) and payload == expected, "lint_contract")
+
+
+def require_regex(payload: object) -> None:
+    expected = (
+        "# Regex search (pages/)\n\n"
+        f"- **Graph:** `{_GRAPH}`\n"
+        f"- **Pattern:** `{base._SEARCH[1]['query']}`\n"
+        "- **Hits (cap 50):** 1\n\n"
+        f"- `pages/{base._TITLE}.md`:1 — - {base._MARKER}\n\n"
+    )
+    base._require(isinstance(payload, str) and payload == expected, "regex_contract")
+
+
+def require_mcp_text(result: BaseModel) -> str:
+    """Require the pinned FastMCP text result and its matching structured form."""
+    reason = "mcp_result_envelope"
+    parts = getattr(result, "content", None)
+    if (
+        result.model_extra
+        or not isinstance(parts, list)
+        or len(parts) != 1
+        or not isinstance(parts[0], BaseModel)
+        or parts[0].model_extra
+    ):
+        raise ValueError(reason)
+    # Aliases give the same keys for the pinned MCP 1.x and 2.x SDKs. Explicit
+    # nulls remain visible, unlike exclude_none or projecting selected fields.
+    envelope = result.model_dump(by_alias=True, exclude_unset=True)
+    if (
+        set(envelope) != {"isError", "content", "structuredContent"}
+        or envelope["isError"] is not False
+    ):
+        raise ValueError(reason)
+    part = parts[0].model_dump(by_alias=True, exclude_unset=True)
+    if set(part) != {"type", "text"} or part["type"] != "text":
+        raise ValueError(reason)
+    value = part["text"]
+    if (
+        not isinstance(value, str)
+        or not value
+        or envelope["structuredContent"] != {"result": value}
+    ):
+        raise ValueError(reason)
+    return value
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    base._require(len(result) == len(pairs), "hermes_result_envelope")
+    return result
+
+
+def require_hermes_text(response: object, mcp_text: str) -> str:
+    """Require the pinned Hermes registry's one-result JSON without information loss."""
+    if not isinstance(response, str) or len(response) > 8192:
+        raise ValueError("hermes_result_envelope")
+    try:
+        envelope = json.loads(response, object_pairs_hook=_unique_json_object)
+    except json.JSONDecodeError:
+        raise ValueError("hermes_result_envelope") from None
+    if (
+        not isinstance(envelope, dict)
+        or set(envelope) != {"result", "structuredContent"}
+        or not isinstance(envelope["result"], str)
+        or envelope["result"] != mcp_text
+        or envelope["structuredContent"] != {"result": mcp_text}
+    ):
+        raise ValueError("hermes_result_envelope")
+    return mcp_text
+
+
+def _checked_hermes_reply(handlers: ModuleType, dispatch: Callable[[], object]) -> str:
+    """Observe the very same call before and after the pinned Hermes renderer."""
+    original = handlers._render_call_tool_result
+    before: list[str | None] = []
+
+    def checked(result: BaseModel, server_name: str, image_paths: list[str] | None = None) -> str:
+        index = len(before)
+        before.append(None)
+        base._require(server_name == base._NAME, "hermes_result_envelope")
+        before[index] = require_mcp_text(result)
+        rendered: str = original(result, server_name, image_paths)
+        return rendered
+
+    with patch.object(handlers, "_render_call_tool_result", checked):
+        response = dispatch()
+    if len(before) != 1 or before[0] is None:
+        raise ValueError("hermes_result_envelope")
+    return require_hermes_text(response, before[0])
+
+
+def _text_sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def require_write_denied(path: Path) -> None:
@@ -193,23 +293,25 @@ async def _direct(server: dict[str, Any], receipt: dict[str, Any]) -> None:
             base._require(
                 len(listed) == len(set(listed)) and set(listed) == base._ALL_TOOLS, "raw_inventory"
             )
-            for (name, args), verify in (
-                (base._READ, require_block),
-                (base._SEARCH, base._search_expected),
+            responses: dict[str, str] = {}
+            for key, (name, args), verify in (
+                ("block", base._READ, require_block),
+                ("regex", base._SEARCH, require_regex),
             ):
-                verify(base._raw_text(await client.call_tool(name, arguments=args)))
+                reply = require_mcp_text(await client.call_tool(name, arguments=args))
+                verify(reply)
+                responses[key] = _text_sha256(reply)
             receipt["reads"] = ["block_page_uuid_excerpt", "regex_path_line"]
-            require_lint(
-                base._raw_text(
-                    await client.call_tool(
-                        "run_linter",
-                        arguments={
-                            "linter_name": "block_refs",
-                        },
-                    )
+            lint = require_mcp_text(
+                await client.call_tool(
+                    "run_linter",
+                    arguments={"linter_name": "block_refs"},
                 )
             )
+            require_lint(lint)
+            responses["lint"] = _text_sha256(lint)
             receipt["linter"] = "one_expected_unresolved_reference"
+            receipt["response_sha256"] = responses
             denied: list[str] = []
             receipt["policy_denied"] = denied
             for name, args in base._WRITE_CASES.items():
@@ -227,7 +329,12 @@ def _hermes(config: dict[str, Any], receipt: dict[str, Any]) -> None:
     source = base._HERMES_SOURCE
     sys.path.insert(0, str(source))
     modules = []
-    for name in ("tools.mcp_tool_discovery", "tools.mcp_tool_lifecycle", "tools.registry"):
+    for name in (
+        "tools.mcp_tool_discovery",
+        "tools.mcp_tool_lifecycle",
+        "tools.registry",
+        "tools.mcp_tool_handlers",
+    ):
         spec = importlib.util.find_spec(name)
         base._require(
             spec is not None
@@ -236,7 +343,7 @@ def _hermes(config: dict[str, Any], receipt: dict[str, Any]) -> None:
             "hermes_origin",
         )
         modules.append(importlib.import_module(name))
-    discovery, lifecycle, registry_module = modules
+    discovery, lifecycle, registry_module, handlers = modules
     (_ATTEMPT / "hermes" / "config.yaml").write_text(json.dumps(config), encoding="utf-8")
     try:
         names = discovery.discover_mcp_tools([base._NAME])
@@ -252,16 +359,18 @@ def _hermes(config: dict[str, Any], receipt: dict[str, Any]) -> None:
         actual = discovery._get_connected_server_for_call(base._NAME)
         base._require(actual is not None, "host_connection")
         receipt["protocol"] = base._protocol(getattr(actual, "initialize_result", None))
-        for (name, args), verify in (
-            (base._READ, require_block),
-            (base._SEARCH, base._search_expected),
+        responses: dict[str, str] = {}
+        dispatch = registry_module.registry.dispatch
+        for key, (name, args), verify in (
+            ("block", base._READ, require_block),
+            ("regex", base._SEARCH, require_regex),
         ):
-            raw = registry_module.registry.dispatch(registered[name], args)
-            outcome = json.loads(raw) if isinstance(raw, str) else raw
-            base._require(isinstance(outcome, dict) and "error" not in outcome, "host_tool_result")
-            verify(outcome.get("result"))
+            reply = _checked_hermes_reply(handlers, partial(dispatch, registered[name], args))
+            verify(reply)
+            responses[key] = _text_sha256(reply)
         receipt["reads"] = ["block_page_uuid_excerpt", "regex_path_line"]
         receipt["registered_tools"] = sorted(registered)
+        receipt["response_sha256"] = responses
     finally:
         lifecycle.shutdown_mcp_servers(names={base._NAME})
 

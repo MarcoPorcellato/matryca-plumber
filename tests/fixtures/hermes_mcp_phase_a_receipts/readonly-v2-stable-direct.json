@@ -1,0 +1,36 @@
+{
+  "attempt_id": "ro-005",
+  "environment": "readonly-v2-environment.json",
+  "container_terminal": {
+    "status": "exited",
+    "exit_code": 2,
+    "live_pid": false,
+    "oom_killed": false
+  },
+  "observation": {
+    "client": "direct",
+    "cohort": "stable",
+    "error_category": "unexpected_failure",
+    "filesystem_write": "EROFS",
+    "graph_before_sha256": "49bcc549b5ef03b0574e33579267dcc966e1747ee4eb48ba2b75667975728796",
+    "identity": {
+      "hermes_lock_sha256": "16300cf807347b7fcfa3c19963f5fe950913fdb3e41e3c649ea724bc7dc997da",
+      "hermes_revision": "297552a9d646119871391d202509822cd86330df",
+      "hermes_tools_sha256": "c5882b432cc1e8f0cd57acd12e68939388ac06d2410e0297f301cb004e071154",
+      "producer_input_sha256": "d3247aa1f4c2ea802c0bd94b180df61fef8d3f1faf62e0f3b920e483f74c4653",
+      "producer_lock_sha256": "1f30432ca26c140ea1934b19358b28e888aa926e942ed7b85c738d58673f686d",
+      "producer_revision": "2.0.0",
+      "verified_full_runtime_source_trees": {}
+    },
+    "profile": "filesystem_read_only",
+    "protocol": "2025-11-25",
+    "status": "blocked",
+    "writable_controls": [
+      "cache",
+      "home",
+      "hermes",
+      "tmp",
+      "home/logs"
+    ]
+  }
+}

@@ -267,14 +267,23 @@ Hermes's Python for `hermes`. With the same outer deadline, append:
   --cohort "$cohort" --client "$client" --fixture-sha256 "$fixture_sha256"
 ```
 
-The exact block page, UUID and excerpt and the regex file/line were proved
-in four fresh runs: direct MCP and real Hermes against the original wheel,
-then the same two clients against the planning source. Direct MCP also
-verified one expected unresolved reference and five explicit
-`graph_read_only` application denials for **each** producer. A filesystem
-error cannot satisfy an application-denial assertion. All four had the
-same before/after graph manifest, passed the in-container owned-process
-check before exit, and exited with no live container PID.
+The first four filesystem-read-only runs checked the exact block page,
+UUID and excerpt with direct MCP and real Hermes on each producer. Each
+direct run recorded five explicit `graph_read_only` application denials.
+All four had matching before/after graph manifests and verified in-container
+cleanup. The original regex and linter assertions were too permissive to
+qualify those complete responses. The four receipts remain valid observations
+of the controls they actually checked.
+
+The R3 follow-up launched exactly four more runs with new read assertions.
+All observed `EROFS` and exited with no live container PID, but all blocked
+before qualifying the new response checks. The attempt rejected the
+structured sidecar that the pinned FastMCP producers return along with their
+text response. The corrected probe requires those two representations to
+match, rejects extra fields or blocks, and compares the same MCP result
+before and after the pinned Hermes renderer. It checks the complete regex
+and linter renderings for the fixed fixture. The corrected probe passed
+offline checks only; it has not completed this runtime matrix.
 
 The [resolution dossier](hermes-phase-a-resolution.md) binds these runs
 to the historical attempt ledger, source checks and remaining limits.
