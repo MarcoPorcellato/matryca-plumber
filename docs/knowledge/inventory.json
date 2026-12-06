@@ -542,6 +542,60 @@
       "missing": false
     },
     {
+      "path": "docs/fork/ARCHITECTURE.md",
+      "type": "Archive",
+      "title": "Fork architecture: unified page and journal access",
+      "description": "Base: upstream `main` at `6ed2965` (the 2.1.0 candidate, five commits after",
+      "classification": "active",
+      "audience": [
+        "maintainer",
+        "contributor"
+      ],
+      "surface_class": "concept-candidate",
+      "canonical_for": null,
+      "owner": "core-runtime",
+      "destination": null,
+      "action": "keep",
+      "supersedes": [],
+      "notes": ""
+    },
+    {
+      "path": "docs/fork/DEPLOYMENT.md",
+      "type": "Archive",
+      "title": "Installing the fork beside an existing Matryca, migrating and rolling back",
+      "description": "The fork keeps upstream's package name and version (`matryca-plumber` 2.1.0),",
+      "classification": "active",
+      "audience": [
+        "maintainer",
+        "contributor"
+      ],
+      "surface_class": "concept-candidate",
+      "canonical_for": null,
+      "owner": "core-runtime",
+      "destination": null,
+      "action": "keep",
+      "supersedes": [],
+      "notes": ""
+    },
+    {
+      "path": "docs/fork/TOOL_CONTRACT.md",
+      "type": "Archive",
+      "title": "Graph access tool contract (`matryca.graph.access/v1`)",
+      "description": "This is the contract skill authors and MCP clients can rely on.",
+      "classification": "active",
+      "audience": [
+        "maintainer",
+        "contributor"
+      ],
+      "surface_class": "concept-candidate",
+      "canonical_for": null,
+      "owner": "core-runtime",
+      "destination": null,
+      "action": "keep",
+      "supersedes": [],
+      "notes": ""
+    },
+    {
       "path": "docs/index.md",
       "type": "Archive",
       "title": "Matryca Plumber documentation",
