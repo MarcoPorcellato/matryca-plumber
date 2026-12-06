@@ -1,0 +1,30 @@
+{
+  "schema": "matryca-phase-a-public-runtime-review-receipt/v1",
+  "pr": 693,
+  "candidate": {
+    "head": "6c4c08df97ced7f776c098d9a52a17c9ad15e872",
+    "tree": "50b1f46756c63d1609d7bb3e6a94c44e9f691518",
+    "unchanged": true
+  },
+  "qualification": {
+    "authorized": 4,
+    "launched": 4,
+    "passed": 4,
+    "blocked": 0,
+    "retries": 0
+  },
+  "code_review": {
+    "verdict": "PASS_WITH_NOTES",
+    "separate_prior_review": true,
+    "note": "The unit test counts renderer observations but does not bind the mocked renderer return; not a runtime failure."
+  },
+  "runtime_review": {
+    "verdict": "PASS_WITH_NOTES",
+    "checksummed_bundle_entries": 7,
+    "response_hash_matches": 10,
+    "review_sha256": "534ce3dbfb87d7637b31bc028d16f20b52b1b5677cb506da20c455c7ae1b465f",
+    "manifest_sha256": "b61083698bbe547a63a6570a164981b60ba9301aedc0b4186c38256d58f6036f"
+  },
+  "phase_a": "validating",
+  "phase_b_authorized": false
+}

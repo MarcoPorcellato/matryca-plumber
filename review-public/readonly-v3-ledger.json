@@ -1,0 +1,53 @@
+{
+  "schema": "hermes-phase-a-readonly-final-ledger/v1",
+  "commit": "6c4c08df97ced7f776c098d9a52a17c9ad15e872",
+  "tree": "50b1f46756c63d1609d7bb3e6a94c44e9f691518",
+  "denominator": {
+    "authorized": 4,
+    "launched": 4,
+    "passed": 4,
+    "blocked": 0,
+    "retries": 0
+  },
+  "prior_ledgers": {
+    "ref": "6c4c08df97ced7f776c098d9a52a17c9ad15e872",
+    "path": "tests/fixtures/hermes_mcp_phase_a_receipts/attempt-ledger.json",
+    "historical": 47,
+    "first_filesystem_readonly": 4,
+    "r3_blocked": 4
+  },
+  "attempts": [
+    {
+      "attempt_id": "ro-009",
+      "cohort": "stable",
+      "client": "direct",
+      "classification": "final_observation",
+      "receipt": "readonly-v3-stable-direct.json",
+      "attempts": 1
+    },
+    {
+      "attempt_id": "ro-010",
+      "cohort": "stable",
+      "client": "hermes",
+      "classification": "final_observation",
+      "receipt": "readonly-v3-stable-hermes.json",
+      "attempts": 1
+    },
+    {
+      "attempt_id": "ro-011",
+      "cohort": "main",
+      "client": "direct",
+      "classification": "final_observation",
+      "receipt": "readonly-v3-main-direct.json",
+      "attempts": 1
+    },
+    {
+      "attempt_id": "ro-012",
+      "cohort": "main",
+      "client": "hermes",
+      "classification": "final_observation",
+      "receipt": "readonly-v3-main-hermes.json",
+      "attempts": 1
+    }
+  ]
+}

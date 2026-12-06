@@ -1,0 +1,106 @@
+{
+  "schema": "hermes-phase-a-readonly-final-environment/v1",
+  "date": "2026-12-06",
+  "candidate": {
+    "repository": "MarcoPorcellato/matryca-plumber",
+    "pull_request": 693,
+    "commit": "6c4c08df97ced7f776c098d9a52a17c9ad15e872",
+    "tree": "50b1f46756c63d1609d7bb3e6a94c44e9f691518",
+    "parent": "831b06ab2a4ffd2c21e25e8368a6023da45e298e",
+    "signature_verified_by_github": true,
+    "hosted_checks": [
+      {
+        "name": "fix-uv-lock",
+        "conclusion": "SKIPPED"
+      },
+      {
+        "name": "Dependency Review",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Analyze (python)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Generated console launcher (Windows x64)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Analyze (javascript-typescript)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Python 3.12 quality",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Frontend quality",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Python 3.13 compatibility",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Shadow contract (macos-latest)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "Shadow contract (windows-latest)",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "OG gateway bootstrap diagnostic",
+        "conclusion": "SKIPPED"
+      },
+      {
+        "name": "Ironclad Gatekeeper",
+        "conclusion": "SUCCESS"
+      },
+      {
+        "name": "CodeQL",
+        "conclusion": "SUCCESS"
+      }
+    ]
+  },
+  "engine": {
+    "version": "29.8.2",
+    "os": "linux",
+    "architecture": "arm64"
+  },
+  "image": "sha256:1dc9f3691a747fe5da562e373a1bf2c9c201b4f3875025c2738b758c5af1fc86",
+  "fixture_manifest_sha256": {
+    "before": "49bcc549b5ef03b0574e33579267dcc966e1747ee4eb48ba2b75667975728796",
+    "after": "49bcc549b5ef03b0574e33579267dcc966e1747ee4eb48ba2b75667975728796"
+  },
+  "expected_response_sha256": {
+    "block": "b388bde1f92321518e46de6151cc018681e0212474386ae9f5b3dd7ab0915858",
+    "regex": "0ee5e420fd4b2987465c12d13568f052e58b5ca0c2ea2de1925c9c2ba3b452c8",
+    "lint": "a7d3926d8c7dabc1ee2d25fa10f243e798eb3c56ea059d38167bcbcfe12326d4"
+  },
+  "probe_files_sha256": {
+    "scripts/__init__.py": "48fe89906c2da50fe2cfabca4e42f8854e8de1bb1b2211387b957cfba0dad920",
+    "scripts/qualify_hermes_mcp.py": "02772334ccfddcbf58c9b91c75fe3baf90ad6b12e35a335fabd9b75b7b9efc97",
+    "scripts/qualify_hermes_mcp_increment.py": "0587a771a5c7ef6531e77c54af2ec074a7d003dcbc58a4647049aa870ced0612",
+    "scripts/qualify_hermes_mcp_readonly.py": "b94191769777d5f7e59d840b169e67076f2c563f8d623ff4344cf683305215d2"
+  },
+  "admission": {
+    "four_fresh_containers": true,
+    "network": "none",
+    "root_read_only": true,
+    "user": "65534:65534",
+    "init": true,
+    "cap_drop": "ALL",
+    "no_new_privileges": true,
+    "privileged": false,
+    "binds": "probe and synthetic graph only; both read-only and nonrecursive",
+    "pids": 96,
+    "nanocpus": 2000000000,
+    "memory_bytes": 1073741824,
+    "scratch_tmpfs_bytes": 67108864,
+    "tmp_tmpfs_bytes": 16777216,
+    "inner_deadline_s": 110,
+    "inner_kill_grace_s": 5,
+    "outer_deadline_s": 125
+  }
+}
