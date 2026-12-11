@@ -147,7 +147,7 @@ For exotic local models (Qwen, Phi, future GGUF builds), set `MATRYCA_LLM_DEBUG_
 - `raw_len`, `max_literal_backslash_n_run`, `completion_tokens`
 - `index_page` success / failure
 
-Off by default. Production visibility remains `logs/matryca_plumber_ops.log` and token JSONL.
+Off by default. Production visibility remains `~/.matryca/logs/matryca_plumber_ops.log` and token JSONL.
 
 ---
 

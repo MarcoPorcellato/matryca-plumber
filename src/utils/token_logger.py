@@ -25,7 +25,7 @@ OperationType = Literal[
     "Context Compression",
 ]
 
-DEFAULT_LOG_PATH = Path("logs") / "matryca_plumber_ops.log"
+DEFAULT_LOG_PATH = Path(os.path.expanduser("~/.matryca/logs/matryca_plumber_ops.log"))
 _LOG_TAG_PREFIXES = (
     "[COMPRESSION LLM FAULT]",
     "[COMPRESSION WARN]",
@@ -163,7 +163,7 @@ class TokenLogger:
         return entry
 
     def _prepare_log_append(self) -> None:
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         rotate_file_if_oversized(self.log_path)
 
     def _append(self, entry: TokenLogEntry) -> None:
