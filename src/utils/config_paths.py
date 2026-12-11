@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -66,21 +67,41 @@ def resolve_optional_path_under_allowed_roots(
     return resolved
 
 
-_DEFAULT_OPS_LOG = Path("logs") / "matryca_plumber_ops.log"
-_DEFAULT_LOGURU_LOG = Path("logs") / "matryca_plumber.log"
+_override_warning_claims: dict[tuple[int, str], object] = {}
+_DEFAULT_LOG_DIR = Path(".matryca") / "logs"
+_DEFAULT_OPS_LOG = "matryca_plumber_ops.log"
+_DEFAULT_LOGURU_LOG = "matryca_plumber.log"
 
 
-def resolve_plumber_log_path(raw: str | None = None) -> Path:
-    """Resolve ops/log paths under allowed roots; fall back to repo ``logs/``."""
-    if raw is None:
-        raw = os.environ.get("MATRYCA_PLUMBER_LOG_PATH", "").strip()
-    if raw:
+def _resolve_log_path(raw: str, *, setting: str, filename: str) -> Path:
+    if raw.strip():
         allowed = resolve_optional_path_under_allowed_roots(raw)
         if allowed is not None:
             return _read_only_safe_log_path(allowed)
-    if _DEFAULT_OPS_LOG.is_absolute():
-        return _DEFAULT_OPS_LOG
-    return _read_only_safe_log_path(Path(__file__).resolve().parents[2] / _DEFAULT_OPS_LOG)
+        # Select one caller per setting, including concurrent requests and forked workers.
+        claim = object()
+        if _override_warning_claims.setdefault((os.getpid(), setting), claim) is claim:
+            print(
+                f"Matryca Plumber ignored {setting} outside the allowed log roots.",
+                file=sys.stderr,
+            )
+
+    home = Path.home().resolve()
+    default = (home / _DEFAULT_LOG_DIR / filename).resolve()
+    if not default.is_relative_to(home):
+        raise PermissionError("Default log path resolves outside the user home")
+    target = _read_only_safe_log_path(default)
+    installation = Path(__file__).resolve().parents[2]
+    if default.is_relative_to(installation) or target.is_relative_to(installation):
+        raise PermissionError("Default log path resolves inside the installation")
+    return target
+
+
+def resolve_plumber_log_path(raw: str | None = None) -> Path:
+    """Resolve the ops JSONL path or use the user-home log directory."""
+    if raw is None:
+        raw = os.environ.get("MATRYCA_PLUMBER_LOG_PATH", "")
+    return _resolve_log_path(raw, setting="MATRYCA_PLUMBER_LOG_PATH", filename=_DEFAULT_OPS_LOG)
 
 
 def _read_only_safe_log_path(path: Path) -> Path:
@@ -151,26 +172,37 @@ def assert_graph_path_allowed_for_config(path: Path) -> None:
     raise ValueError(msg)
 
 
-def ensure_plumber_log_directories() -> tuple[Path, Path]:
-    """Create parent directories for ops JSONL and Loguru log files (idempotent)."""
+def _prepare_log_parent(path: Path, *, label: str) -> Path | None:
+    from ..graph.safety.write_policy import GraphReadOnlyError
+
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as exc:
+        if isinstance(exc, GraphReadOnlyError) or exc.errno is None:
+            raise
+        print(
+            f"Matryca Plumber {label} directory unavailable (errno {exc.errno}).",
+            file=sys.stderr,
+        )
+        return None
+    return path
+
+
+def ensure_plumber_log_directories() -> tuple[Path | None, Path | None]:
+    """Prepare both log parents independently and report unavailable paths as ``None``."""
     ops_path = resolve_plumber_log_path()
     loguru_path = resolve_loguru_log_path()
-    ops_path.parent.mkdir(parents=True, exist_ok=True)
-    loguru_path.parent.mkdir(parents=True, exist_ok=True)
-    return ops_path, loguru_path
+    return (
+        _prepare_log_parent(ops_path, label="ops log"),
+        _prepare_log_parent(loguru_path, label="Loguru log"),
+    )
 
 
 def resolve_loguru_log_path(raw: str | None = None) -> Path:
-    """Resolve Loguru log paths under allowed roots; fall back to repo ``logs/``."""
+    """Resolve the Loguru log path or use the user-home log directory."""
     if raw is None:
-        raw = os.environ.get("MATRYCA_LOGURU_LOG_PATH", "").strip()
-    if raw:
-        allowed = resolve_optional_path_under_allowed_roots(raw)
-        if allowed is not None:
-            return _read_only_safe_log_path(allowed)
-    if _DEFAULT_LOGURU_LOG.is_absolute():
-        return _DEFAULT_LOGURU_LOG
-    return _read_only_safe_log_path(Path(__file__).resolve().parents[2] / _DEFAULT_LOGURU_LOG)
+        raw = os.environ.get("MATRYCA_LOGURU_LOG_PATH", "")
+    return _resolve_log_path(raw, setting="MATRYCA_LOGURU_LOG_PATH", filename=_DEFAULT_LOGURU_LOG)
 
 
 __all__ = [
