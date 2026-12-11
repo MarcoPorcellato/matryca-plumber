@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Changed
+
+- **Startup logs** — application and operations logs now default to `~/.matryca/logs/`.
+  The activity views no longer show earlier history from the installation directory by
+  default. Set `MATRYCA_PLUMBER_LOG_PATH` to the earlier file to keep reading it.
+  Startup reports rejected log overrides and keeps logging to stderr when the
+  application log file cannot be opened.
+
 ## [2.1.0]
 
 Target scope: ordinary Logseq OG/Markdown CLI, MCP and Shadow operation on
