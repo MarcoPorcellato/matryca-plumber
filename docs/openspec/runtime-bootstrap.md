@@ -44,12 +44,21 @@ On first startup, if repo **`.env`** is missing and **`.env.example`** exists, M
 
 | Artifact | Env override | Default |
 |----------|--------------|---------|
-| Ops JSONL (token-accurate LLM trace) | `MATRYCA_PLUMBER_LOG_PATH` | `logs/matryca_plumber_ops.log` (under repo root) |
-| Rotating application log (Loguru) | `MATRYCA_LOGURU_LOG_PATH` | `logs/matryca_plumber.log` |
+| Ops JSONL (token-accurate LLM trace) | `MATRYCA_PLUMBER_LOG_PATH` | `~/.matryca/logs/matryca_plumber_ops.log` |
+| Rotating application log (Loguru) | `MATRYCA_LOGURU_LOG_PATH` | `~/.matryca/logs/matryca_plumber.log` |
 
-**Rationale:** Parent directories are created with `mkdir(parents=True, exist_ok=True)` so the Sovereign UI activity feed and Loguru rotation never fail on first write. Paths must resolve under allowed roots (`$HOME`, repo, temp) — see `src/utils/config_paths.py`.
+Override paths must resolve under the configured graph, user home, temporary
+directory, or repository. A disallowed override produces one warning per process for that variable on stderr and
+uses the default. Defaults resolve outside the installation. Existing log files
+stay in place. To keep showing prior ops history in the UI or TUI, configure the
+existing ops file explicitly and keep the path within the allowed roots.
 
-`configure_loguru()` delegates to the same helper so file sinks and bootstrap stay aligned.
+New log directories request mode `0700`. Existing directories keep their permissions.
+Log directory preparation reports filesystem errors on stderr. When its own
+directory or file is unavailable, the application logger uses stderr even if
+`configure_loguru(stderr=False)` was requested. Ops JSONL remains file-backed.
+Its write failures are distinct from the application logger fallback. Log path
+and graph write policy errors still stop startup.
 
 **Gate B impact decision (#388):** the published `2.0.0rc1`
 `read-only-external` profile uses an external cache and does not configure graph-local

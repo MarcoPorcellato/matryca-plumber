@@ -183,7 +183,7 @@ Daemon checkpoint frequency during Phase 1 is controlled by `MATRYCA_BOOTSTRAP_C
 1. Copy the **v1.8 Edge computing & performance** block from `.env.example`.
 2. Keep `MATRYCA_PLUMBER_CONTEXT_COMPRESSION=false` unless you accept extra LLM calls that rewrite history.
 3. On HDD or busy laptops: set `MATRYCA_YIELD_SLEEP_MS=1`–`5`, increase thermal delays modestly.
-4. If RAM is tight: `MATRYCA_BM25_MODE=ondemand`, lower `MATRYCA_SEMANTIC_CACHE_MEMORY_ENTRIES`, set `MATRYCA_RAM_BUDGET_MB` and watch `logs/matryca_plumber_ops.log` for budget warnings.
+4. If RAM is tight: `MATRYCA_BM25_MODE=ondemand`, lower `MATRYCA_SEMANTIC_CACHE_MEMORY_ENTRIES`, set `MATRYCA_RAM_BUDGET_MB` and watch `~/.matryca/logs/matryca_plumber_ops.log` for budget warnings.
 5. Load-test locally: `uv run python scripts/gen_synthetic_graph.py /path/to/graph --count 1000` then run bootstrap; soak: `make perf`.
 
 ---

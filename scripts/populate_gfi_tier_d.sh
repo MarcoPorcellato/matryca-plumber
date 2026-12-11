@@ -87,7 +87,7 @@ D2=$(create_gfi_issue \
 
 `collect_snapshot_safe` in `src/cli/tui_dashboard.py` (~L222–234) wraps `collect_snapshot(...)` in `except Exception` and returns a generic `"Dashboard refresh failed"` snapshot **without logging**.
 
-Any unexpected failure (import side effect, control-room helper, token logger) is invisible in `matryca_plumber_ops.log`.
+Any unexpected failure (import side effect, control-room helper, token logger) is invisible in the default ops log, `~/.matryca/logs/matryca_plumber_ops.log`.
 
 ## Proposed Architectural Solution
 

@@ -805,7 +805,7 @@ Every Matryca Plumber surface calls **`prepare_matryca_runtime()`** in `src/util
 
 | Provisioned at startup | Location | Motivation |
 |------------------------|----------|------------|
-| Ops + app log parent dirs | `MATRYCA_*_LOG_PATH` or repo `logs/` | First JSONL / Loguru write must not fail on missing folders |
+| Ops + app log parent dirs | `MATRYCA_*_LOG_PATH` or `~/.matryca/logs/` | Prepare private log directories. Application logging falls back to stderr if its file is unavailable. |
 | L1 memory | Default: `<parent-of-vault>/matryca-l1/` | Session rules outside L2 wiki index; shareable across vaults ([`docs/openspec/l1-l2-routing.md`](openspec/l1-l2-routing.md)) |
 | Semantic cache dir | `<vault>/.matryca_semantic_cache/` | `master_catalog.json`, `backlink_counts.json`, `semantic_clusters.json`, per-inference `*.json`; excluded from `pages/` scans |
 | Templates dir | `<vault>/templates/` (or YAML `templates_subdir`) | `read_logseq_template` |
