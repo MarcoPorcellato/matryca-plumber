@@ -53,12 +53,17 @@ uses the default. Defaults resolve outside the installation. Existing log files
 stay in place. To keep showing prior ops history in the UI or TUI, configure the
 existing ops file explicitly and keep the path within the allowed roots.
 
-New log directories request mode `0700`. Existing directories keep their permissions.
+The newly created final log directory is created with mode `0700` where the platform honours it; existing or intermediate directories keep their permissions.
 Log directory preparation reports filesystem errors on stderr. When its own
 directory or file is unavailable, the application logger uses stderr even if
 `configure_loguru(stderr=False)` was requested. Ops JSONL remains file-backed.
 Its write failures are distinct from the application logger fallback. Log path
 and graph write policy errors still stop startup.
+
+The ops journal is best-effort telemetry and token accounting. If appending to
+it fails with an operating-system error, the LLM operation still succeeds, its
+tokens are counted once in memory, and one stderr line per process and log path
+reports the errno. Graph write-policy errors always stop the operation.
 
 **Gate B impact decision (#388):** the published `2.0.0rc1`
 `read-only-external` profile uses an external cache and does not configure graph-local

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import sys
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -37,6 +38,7 @@ _MAX_PROMPT_CHARS = 12_000
 _MAX_RESPONSE_CHARS = 12_000
 
 _write_guard = threading.Lock()
+_persistence_warning_claims: dict[tuple[int, str], object] = {}
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -115,11 +117,23 @@ class TokenLogEntry:
 
 @dataclass
 class TokenLogger:
-    """Append-only JSONL logger with in-memory session counters."""
+    """Append-only JSONL logger with in-memory session counters.
+
+    The ops journal is best-effort telemetry and token accounting, not a
+    mandatory audit log. Every journal writer is best-effort. :meth:`log_turn`
+    counts tokens exactly once per call and returns the entry even when the
+    journal cannot be written; the failure is recorded in
+    ``persistence_failures`` and reported once per process and log path on
+    stderr. Graph write-policy errors and ``OSError`` values
+    without an errno always propagate (fail closed), as do non-``OSError``
+    exceptions.
+    """
 
     log_path: Path = field(default_factory=_default_log_path)
     session_prompt_tokens: int = 0
     session_completion_tokens: int = 0
+    persistence_failures: int = 0
+    last_persistence_errno: int | None = None
 
     def log_turn(
         self,
@@ -136,7 +150,11 @@ class TokenLogger:
         error: str | None = None,
         kv_prefix_hash: str | None = None,
     ) -> TokenLogEntry:
-        """Persist one LLM turn and update session token totals."""
+        """Record one LLM turn: update session totals once, then persist best-effort.
+
+        Persistence failures never raise (see the class contract) and never
+        affect the counters or the returned entry.
+        """
         entry = TokenLogEntry(
             timestamp=datetime.now(tz=UTC).isoformat(),
             target_file=sanitize_for_console(str(target_file)),
@@ -159,18 +177,40 @@ class TokenLogger:
         )
         self.session_prompt_tokens += prompt_tokens
         self.session_completion_tokens += completion_tokens
-        self._append(entry)
+        self._append_best_effort(entry)
         return entry
+
+    def _append_best_effort(self, entry: TokenLogEntry) -> None:
+        self._write_line_best_effort(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
+
+    def _write_line_best_effort(self, line: str, *, errors: str | None = None) -> None:
+        """Append one JSONL line; swallow errno-bearing ``OSError`` per the class contract."""
+        from ..graph.safety.write_policy import GraphReadOnlyError
+
+        try:
+            self._write_line(line, errors=errors)
+        except OSError as exc:
+            if isinstance(exc, GraphReadOnlyError) or exc.errno is None:
+                raise
+            self.persistence_failures += 1
+            self.last_persistence_errno = exc.errno
+            claim = object()
+            key = (os.getpid(), str(self.log_path))
+            if _persistence_warning_claims.setdefault(key, claim) is claim:
+                print(
+                    f"Matryca Plumber ops journal unavailable (errno {exc.errno}); "
+                    "token accounting continues in memory.",
+                    file=sys.stderr,
+                )
 
     def _prepare_log_append(self) -> None:
         self.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         rotate_file_if_oversized(self.log_path)
 
-    def _append(self, entry: TokenLogEntry) -> None:
-        line = json.dumps(entry.to_dict(), ensure_ascii=False) + "\n"
+    def _write_line(self, line: str, *, errors: str | None = None) -> None:
         with _write_guard:
             self._prepare_log_append()
-            with self.log_path.open("a", encoding="utf-8") as handle:
+            with self.log_path.open("a", encoding="utf-8", errors=errors) as handle:
                 handle.write(line)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -293,12 +333,7 @@ class TokenLogger:
             "model": model,
         }
         line = json.dumps(entry, ensure_ascii=False) + "\n"
-        with _write_guard:
-            self._prepare_log_append()
-            with self.log_path.open("a", encoding="utf-8") as handle:
-                handle.write(line)
-                handle.flush()
-                os.fsync(handle.fileno())
+        self._write_line_best_effort(line)
 
     def log_compression_warning(self, message: str, *, model: str = "") -> None:
         """Persist a compression fallback record to the ops log."""
@@ -314,12 +349,7 @@ class TokenLogger:
             "fallback": True,
         }
         line = json.dumps(entry, ensure_ascii=False) + "\n"
-        with _write_guard:
-            self._prepare_log_append()
-            with self.log_path.open("a", encoding="utf-8") as handle:
-                handle.write(line)
-                handle.flush()
-                os.fsync(handle.fileno())
+        self._write_line_best_effort(line)
 
     def log_daemon_shutdown(self, signum: int) -> None:
         """Persist a critical ``[DAEMON SHUTDOWN RECEIVED]`` record to the ops log."""
@@ -335,12 +365,7 @@ class TokenLogger:
             "critical": True,
         }
         line = json.dumps(entry, ensure_ascii=False) + "\n"
-        with _write_guard:
-            self._prepare_log_append()
-            with self.log_path.open("a", encoding="utf-8", errors="replace") as handle:
-                handle.write(line)
-                handle.flush()
-                os.fsync(handle.fileno())
+        self._write_line_best_effort(line, errors="replace")
 
     def session_token_totals_from_log(self, *, since_iso: str | None = None) -> tuple[int, int]:
         """Sum prompt/completion tokens from JSONL records after a session boundary."""
@@ -407,12 +432,7 @@ class TokenLogger:
             "fallback": True,
         }
         line = json.dumps(entry, ensure_ascii=False) + "\n"
-        with _write_guard:
-            self._prepare_log_append()
-            with self.log_path.open("a", encoding="utf-8") as handle:
-                handle.write(line)
-                handle.flush()
-                os.fsync(handle.fileno())
+        self._write_line_best_effort(line)
 
 
 __all__ = [
