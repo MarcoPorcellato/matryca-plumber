@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "matryca-plumber",
+  "version": "1.0.0",
+  "description": "Operator guidance for an explicit, read-only Matryca Plumber connection in Hermes Agent.",
+  "author": {
+    "name": "Marco Porcellato",
+    "url": "https://github.com/MarcoPorcellato"
+  },
+  "homepage": "https://github.com/MarcoPorcellato/matryca-plumber",
+  "repository": "https://github.com/MarcoPorcellato/matryca-plumber",
+  "license": "Apache-2.0",
+  "keywords": [
+    "matryca",
+    "logseq",
+    "mcp",
+    "read-only"
+  ]
+}

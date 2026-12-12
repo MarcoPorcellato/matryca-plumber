@@ -1,0 +1,25 @@
+# Render this disabled proposal for the dedicated Hermes profile.
+# Publish only the YAML emitted by successful operator admission.
+mcp_servers:
+  matryca-plumber:
+    command: /absolute/path/to/verified/matryca-plumber
+    args: []
+    env:
+      MATRYCA_MCP_ENABLED: "true"
+      MATRYCA_READ_ONLY: "true"
+      LOGSEQ_GRAPH_PATH: /absolute/path/to/read-only/synthetic-graph
+      MATRYCA_CACHE_PATH: /absolute/path/to/profile/cache
+      MATRYCA_PLUMBER_LOG_PATH: /absolute/path/to/profile/home/logs/plumber.log
+      MATRYCA_LOGURU_LOG_PATH: /absolute/path/to/profile/home/logs/loguru.log
+      HOME: /absolute/path/to/profile/home
+      TMPDIR: /absolute/path/to/profile/tmp
+      XDG_CACHE_HOME: /absolute/path/to/profile/cache
+    enabled: false
+    timeout: 120
+    connect_timeout: 30
+    tools:
+      include:
+        - read_graph_data
+        - search_graph
+      prompts: false
+      resources: false
