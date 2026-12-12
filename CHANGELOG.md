@@ -8,6 +8,12 @@
   Startup reports rejected log overrides and keeps logging to stderr when the
   application log file cannot be opened.
 
+### Fixed
+
+- **Operations journal** — a failing operations journal no longer turns a
+  successful LLM operation into an error, loses its result or counts its tokens
+  twice. Graph write-policy errors still stop the operation.
+
 ## [2.1.0]
 
 Target scope: ordinary Logseq OG/Markdown CLI, MCP and Shadow operation on
