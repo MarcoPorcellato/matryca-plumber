@@ -215,7 +215,14 @@ def test_macos_report_admission_uses_four_case_order(tmp_path: Path, invalid_rep
         "result": "FAIL",
         "stage": "installer-version",
         "failure_class": "ValueError",
-        "operations": [],
+        "operations": [
+            {
+                "name": "installer-version",
+                "exit": 1,
+                "cleanup": "verified",
+                "stdout_sha256": hashlib.sha256(b"synthetic installer probe failure\n").hexdigest(),
+            }
+        ],
         "stages": {},
     }
     (reports / f"{case}.json").write_text(json.dumps(report), encoding="ascii")
@@ -1356,8 +1363,9 @@ def test_s3_report_pins_independent_profile_closure_and_setuptools(mutation: str
         ("child-failed", "OSError", False),
         ("record-mismatch", "ValueError", True),
         ("record-mismatch", "OSError", False),
-        ("incomplete-probe", "ValueError", True),
-        ("launch-failed", "OSError", True),
+        ("incomplete-probe", "ValueError", False),
+        ("launch-failed", "OSError", False),
+        ("launch-failed", "ValueError", False),
     ],
 )
 def test_rollback_nested_read_failure_classification(
@@ -1396,3 +1404,58 @@ def test_rollback_nested_read_failure_classification(
         assert not allowed
     else:
         assert allowed
+
+
+@pytest.mark.parametrize(
+    ("stage", "failure_class"),
+    [
+        ("installer-version", "OSError"),
+        ("installer-version", "ValueError"),
+        ("install-exact-wheel", "OSError"),
+        ("install-exact-wheel", "ValueError"),
+        ("baseline-nested-read", "OSError"),
+        ("baseline-nested-read", "ValueError"),
+        ("rc2-nested-read", "OSError"),
+        ("rc2-nested-read", "ValueError"),
+        ("rollback-nested-read", "OSError"),
+        ("rollback-nested-read", "ValueError"),
+    ],
+)
+def test_operation_failure_without_child_event_is_incomplete(
+    stage: str, failure_class: str
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    case = "clean-wheel" if stage in {"installer-version", "install-exact-wheel"} else "from-stable"
+    row = _example_case_report(case, sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA)
+    operation_names = [event["name"] for event in row["operations"]]
+    failed_index = operation_names.index(stage)
+    row.update(result="FAIL", stage=stage, failure_class=failure_class)
+    row.pop("baseline_restored", None)
+    row["operations"] = row["operations"][:failed_index]
+    for observation in ("baseline", "rc2", "rollback"):
+        event_name = f"{observation}-nested-read"
+        if event_name in operation_names and operation_names.index(event_name) >= failed_index:
+            row["stages"].pop(observation, None)
+    if "rc2" not in row["stages"]:
+        row.pop("installed_rc2", None)
+    if stage == "installer-version":
+        for field in (
+            "binding",
+            "locked_export_sha256",
+            "profile_sha256",
+            "baseline",
+            "sdist_build",
+            "installed_rc2",
+        ):
+            row.pop(field, None)
+        row["stages"].clear()
+
+    with pytest.raises(ValueError):
+        _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=True)

@@ -1167,21 +1167,18 @@ def _check_failure_progress(row: dict[str, Any], names: list[str], baseline: str
     _need(stage in names and "acquisition_diagnostic" not in row, "known failure stage")
     index = names.index(stage)
     _need(
-        len(events) in {index, index + 1}
+        len(events) == index + 1
         and [event["name"] for event in events] == names[: len(events)]
         and all(event["exit"] == 0 for event in events[:index]),
         "operation failure progress",
     )
-    if len(events) == index + 1 and events[-1]["exit"] != 0:
+    if events[-1]["exit"] != 0:
         _need(row["failure_class"] == "ValueError", "child failure class")
-    elif len(events) == index + 1:
+    else:
         _need(
             stage == "rollback-nested-read" and row["failure_class"] == "ValueError",
             "successful rollback probe has a semantic failure",
         )
-    elif stage == "rollback-nested-read":
-        # _run_bounded may raise OSError before Case.run records the child result.
-        _need(row["failure_class"] == "OSError", "rollback child launch failure class")
     return len(events) - (1 if events and events[-1]["exit"] != 0 else 0)
 
 
@@ -1404,11 +1401,10 @@ def _check_failure_evidence(
                 "baseline" in stages
                 and "rollback" not in stages
                 and not row.get("baseline_restored", False)
-                and (
-                    (rollback_event is None and row["failure_class"] == "OSError")
-                    or (rollback_event is not None and row["failure_class"] == "ValueError")
-                ),
-                "rollback probe failure has no speculative observation",
+                and rollback_event is not None
+                and rollback_event["exit"] != 0
+                and row["failure_class"] == "ValueError",
+                "failed rollback child has no speculative observation",
             )
 
 
