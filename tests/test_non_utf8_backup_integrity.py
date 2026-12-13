@@ -18,7 +18,12 @@ import pytest
 from src.agent.daemon_semantic_write import _rewrite_wikilinks_with_alias_index
 from src.agent.dispatch_mutate_handlers import dispatch_mutate_target
 from src.agent.dispatch_refactor_handlers import dispatch_refactor_target
-from src.agent.plumber_modules.backlink_backpropagator import _new_wikilinks
+from src.agent.plumber_modules._shared import page_file_exists, resolve_page_path
+from src.agent.plumber_modules.backlink_backpropagator import (
+    BacklinkCorrection,
+    _new_wikilinks,
+    run_backlink_backpropagator,
+)
 from src.graph import flashcards, property_line_edit, reparent_blocks, split_large_blocks
 from src.graph import markdown_blocks as mb
 from src.graph.alias_index import build_alias_index, resolve_canonical_page_title
@@ -275,14 +280,85 @@ def test_full_coverage_resolution_is_unchanged(graph: Path) -> None:
     assert resolve_canonical_page_title(idx, "v-alias") == "valid"
 
 
-def test_writers_do_not_redirect_alias_under_partial_coverage(graph: Path) -> None:
-    """Back-propagation and semantic routing keep the written target when coverage is partial."""
+def test_writers_do_not_redirect_alias_that_names_an_excluded_page(graph: Path) -> None:
+    """Back-propagation and semantic routing keep the written target for an excluded title."""
     (graph / "pages" / "broken.md").write_bytes(LATIN1)
     (graph / "pages" / "valid.md").write_text("alias:: broken\n- v\n", encoding="utf-8")
     idx = build_alias_index(graph)
     assert _new_wikilinks("none", "see [[broken]]", alias_index=idx) == ["broken"]
     assert _rewrite_wikilinks_with_alias_index("see [[broken]]", idx) == "see [[broken]]"
-    # an alias of the readable page cannot be proven unique while a page is excluded
+
+
+def test_unrelated_excluded_page_does_not_stop_alias_routing(graph: Path) -> None:
+    (graph / "pages" / "unrelated.md").write_bytes(LATIN1)
     (graph / "pages" / "valid.md").write_text("alias:: shortcut\n- v\n", encoding="utf-8")
     idx = build_alias_index(graph)
-    assert _new_wikilinks("none", "see [[shortcut]]", alias_index=idx) == ["shortcut"]
+    assert resolve_canonical_page_title(idx, "shortcut") == "valid"
+    assert _new_wikilinks("none", "see [[shortcut]]", alias_index=idx) == ["valid"]
+    assert _rewrite_wikilinks_with_alias_index("see [[shortcut]]", idx) == "see [[valid]]"
+
+
+def test_alias_whose_canonical_target_is_excluded_is_not_followed(graph: Path) -> None:
+    (graph / "pages" / "broken.md").write_bytes(LATIN1)
+    (graph / "pages" / "valid.md").write_text("- v\n", encoding="utf-8")
+    idx = build_alias_index(graph)
+    idx.alias_to_page["ghost"] = "broken"  # stale entry pointing at a page now excluded
+    assert resolve_canonical_page_title(idx, "ghost") == "ghost"
+
+
+def test_backprop_alias_with_unrelated_excluded_page(graph: Path) -> None:
+    """Review probe P9: the backlink lands on the canonical page, nothing raises."""
+    source = graph / "pages" / "Source.md"
+    source.write_text(f"- parla di [[Nick]]\n  id:: {UUID}\n", encoding="utf-8")
+    canon = graph / "pages" / "Canon.md"
+    canon.write_text("alias:: Nick\n- body\n", encoding="utf-8")
+    (graph / "pages" / "unrelated.md").write_bytes(LATIN1)
+    corrections = [
+        BacklinkCorrection(
+            block_uuid=UUID,
+            original_text="parla di Nick",
+            corrected_text="parla di [[Nick]]",
+            lint_type="auto_wikilink",
+            reason="r",
+        )
+    ]
+    idx = build_alias_index(graph)
+    out = run_backlink_backpropagator(
+        graph, source, "Source", corrections, [f"auto_wikilink:{UUID}:x"], alias_index=idx
+    )
+    assert out.pages_modified == ["Canon"]
+    assert "Source" in canon.read_text(encoding="utf-8")
+    assert not (graph / "pages" / "Nick.md").exists()
+
+
+def test_backprop_unresolvable_target_is_skipped_after_source_write(
+    graph: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A target that cannot be opened is skipped and noted; no error reaches the caller."""
+    source = graph / "pages" / "Source.md"
+    source.write_text(f"- parla di [[Nick]]\n  id:: {UUID}\n", encoding="utf-8")
+    (graph / "pages" / "Nick.md").write_text("- x\n", encoding="utf-8")
+    from src.agent.plumber_modules import backlink_backpropagator as bp
+
+    monkeypatch.setattr(bp, "resolve_page_path", lambda root, title: root / "pages" / "gone.md")
+    corrections = [
+        BacklinkCorrection(
+            block_uuid=UUID,
+            original_text="a",
+            corrected_text="a [[Nick]]",
+            lint_type="auto_wikilink",
+            reason="r",
+        )
+    ]
+    out = run_backlink_backpropagator(
+        graph, source, "Source", corrections, [f"auto_wikilink:{UUID}:x"]
+    )
+    assert out.pages_modified == []
+    assert "backprop-skipped-unresolvable:Nick" in out.details
+
+
+def test_resolve_page_path_follows_the_existing_title_lookup(graph: Path) -> None:
+    (graph / "pages" / "Canon.md").write_text("alias:: Nick\n- body\n", encoding="utf-8")
+    assert page_file_exists(graph, "Nick")
+    assert resolve_page_path(graph, "Nick") == graph / "pages" / "Canon.md"
+    assert resolve_page_path(graph, "Brand New") == graph / "pages" / "Brand New.md"

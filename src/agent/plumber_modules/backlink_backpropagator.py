@@ -263,6 +263,11 @@ def run_backlink_backpropagator(
                 # The linked page is not valid UTF-8: leave it untouched, skip this target.
                 outcome.details.append(f"backprop-skipped-non-utf8:{target}")
                 continue
+            except OSError:
+                # The target cannot be located or opened: the source page is already written,
+                # so no error may rise from here. Skip and note it.
+                outcome.details.append(f"backprop-skipped-unresolvable:{target}")
+                continue
             if modified:
                 outcome.pages_modified.append(target)
                 outcome.details.append(f"backprop:{source_title}->{target}")

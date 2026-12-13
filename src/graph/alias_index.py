@@ -505,17 +505,24 @@ def resolve_canonical_page_title(idx: AliasIndex, candidate: str) -> str:
     """Map a wikilink target to its canonical page title when known.
 
     Writers (backlink back-propagation, semantic routing) use this to pick the page that will
-    receive a link. An alias redirect is only trusted with full coverage: when pages were left
-    out of the index because they are not valid UTF-8, one of them may hold the same alias or
-    own the title, so the candidate is kept as written instead of being redirected. A
-    candidate that names an excluded page is never redirected to another page.
+    receive a link. Aliases are followed as usual, except when the candidate or the alias's
+    canonical target is the title of a page left out of the index because it is not valid
+    UTF-8: then the target is kept as written, so nothing is redirected to or from a page that
+    cannot be read. An unrelated excluded page does not change the result.
     """
     resolved = idx.resolve(candidate)
     if resolved.matched and resolved.canonical_page_title:
-        if resolved.matched_via == "alias" and resolved.excluded_non_utf8_pages:
+        if resolved.matched_via == "alias" and _is_excluded_title(
+            idx, resolved.canonical_page_title
+        ):
             return candidate.strip()
         return resolved.canonical_page_title
     return candidate.strip()
+
+
+def _is_excluded_title(idx: AliasIndex, title: str) -> bool:
+    key = normalize_concept_key(title)
+    return any(normalize_concept_key(t) == key for t in idx.excluded_pages)
 
 
 def resolve_existing_page_title(graph_root: Path | str, page_title: str) -> str | None:

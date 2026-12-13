@@ -53,7 +53,8 @@ Trama support is implied.
   the block-reference lint and entity resolution state when they were computed without
   such pages (a successful match reports it too), and an existing but unreadable page
   title is never reported as free to create nor redirected to another page that holds it
-  as an alias; link routing does not follow an alias while pages are excluded. Nothing is converted or rewritten, and UTF-8 stays strict. Alias scanning now
+  as an alias. Link routing follows aliases as before, except an alias that names an
+  excluded page, so an unrelated unreadable page does not affect it. Nothing is converted or rewritten, and UTF-8 stays strict. Alias scanning now
   also accepts a leading byte-order mark, as the rest of the graph reader does.
 - **Pages that are not valid UTF-8 are never rewritten** (#703) — daemon and mutation
   paths read pages with a lossy decode and wrote the result back, so a Latin-1, invalid
@@ -67,7 +68,9 @@ Trama support is implied.
   goes through one step that checks the bytes on disk as valid UTF-8 first and verifies the
   copy before it replaces the `.bak`, so a refused change touches no byte, no backup, no
   linked page and creates no derived page, even if the page changes encoding between the
-  read and the backup. The daemon records such
+  read and the backup. If it changes encoding between the backup and the write, the write
+  is refused and the page stays intact, and the `.bak` then holds a valid copy of the page
+  as it was just before the change. The daemon records such
   pages as skipped, not processed, and picks them up again once they are saved as UTF-8.
   They are not sent to the LLM or written to the catalog, the Master Index or the backlink
   index, and explicit changes (`append_journal`, `edit_property`, `generate_moc`,
