@@ -1,21 +1,5 @@
 ## [Unreleased]
 
-### Changed
-
-- **Startup logs** — application and operations logs now default to `~/.matryca/logs/`.
-  The activity views no longer show earlier history from the installation directory by
-  default. Set `MATRYCA_PLUMBER_LOG_PATH` to the earlier file to keep reading it.
-  Startup reports rejected log overrides and keeps logging to stderr when the
-  application log file cannot be opened.
-
-### Fixed
-
-- **Operations journal** — a failing operations journal no longer turns a
-  successful LLM operation into an error, loses its result or counts its tokens
-  twice, even when stderr is closed or broken. Graph write-policy errors still
-  stop the operation, unmasked and without a second model call or token count,
-  as do OS errors without an errno raised by the journal.
-
 ## [2.1.0]
 
 Target scope: ordinary Logseq OG/Markdown CLI, MCP and Shadow operation on
@@ -28,6 +12,14 @@ Trama support is implied.
 - **Canonical journal reads** — use the bounded `journal_day` read target
   with an ISO date to retrieve one canonical Markdown journal and its source
   digest, without querying Shadow or mutating the graph.
+
+### Changed
+
+- **Startup logs** — application and operations logs now default to `~/.matryca/logs/`.
+  The activity views no longer show earlier history from the installation directory by
+  default. Set `MATRYCA_PLUMBER_LOG_PATH` to the earlier file to keep reading it.
+  Startup reports rejected log overrides and keeps logging to stderr when the
+  application log file cannot be opened.
 
 ### Security
 
@@ -54,6 +46,11 @@ Trama support is implied.
 - **First-stable release gate** — block an ordinary 2.1.0 RC or final release
   unless its signed tag selects the successful 16-row Linux/macOS aggregate
   for the exact commit, tree and package version.
+- **Operations journal** — a failing operations journal no longer turns a
+  successful LLM operation into an error, loses its result or counts its tokens
+  twice, even when stderr is closed or broken. Graph write-policy errors still
+  stop the operation, unmasked and without a second model call or token count,
+  as do OS errors without an errno raised by the journal.
 
 ## [2.1.0-rc.1] - 2026-11-26
 
