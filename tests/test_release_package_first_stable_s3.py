@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from argparse import Namespace
@@ -402,6 +403,12 @@ def _fetch_failure() -> dict[str, object]:
         ("success", "case-failed", False),
         ("failure", "case-failed", True),
         ("failure", "incomplete-final-failure", False),
+        ("failure", "incomplete-rollback-evidence", False),
+        ("failure", "restored-record-mismatch", False),
+        ("failure", "rollback-record-mismatch", True),
+        ("failure", "early-binding", False),
+        ("failure", "early-sdist-build", False),
+        ("failure", "early-installed-receipt", False),
         ("failure", "impossible-stage", False),
         ("failure", "untrusted-failure-class", False),
         ("failure", "arbitrary-fail-evidence", False),
@@ -413,7 +420,13 @@ def _fetch_failure() -> dict[str, object]:
         ("success", "incomplete-builder-descriptor", False),
         ("success", "wrong-builder-python", False),
         ("success", "sensitive-field", False),
+        ("success", "installed-schema-bool", False),
+        ("success", "installed-generator", False),
+        ("success", "nested-inventory-value", False),
+        ("success", "missing-captured-digest", False),
         ("failure", "acquisition-diagnostic", True),
+        ("failure", "git-source-status-error", False),
+        ("failure", "ignored-nested-source", False),
         ("failure", "acquisition-unsafe-message", False),
         ("failure", "acquisition-wrong-asset", False),
         ("failure", "acquisition-wrong-stage", False),
@@ -453,6 +466,50 @@ def test_workflow_checks_real_report_before_upload(
     sha = subprocess.check_output(
         ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True
     ).strip()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    from scripts.release_qualification.first_stable_s3_inputs import BASELINES, RC_COMMIT, RC_TREE
+
+    source_refs = {
+        "s3-producer": {"HEAD": RC_COMMIT, "HEAD^{tree}": RC_TREE},
+        "s3-stable-source": {
+            "HEAD": BASELINES["2.0.0"].commit,
+            "HEAD^{tree}": BASELINES["2.0.0"].tree,
+        },
+        "s3-alpha-source": {
+            "HEAD": BASELINES["2.1.0a4"].commit,
+            "HEAD^{tree}": BASELINES["2.1.0a4"].tree,
+        },
+    }
+    fake_bin = tmp_path / "fixture-bin"
+    fake_bin.mkdir()
+    git_shim = fake_bin / "git"
+    git_shim.write_text(
+        "#!"
+        + sys.executable
+        + "\n"
+        + "import os, subprocess, sys\n"
+        + f"REAL_GIT = {real_git!r}\n"
+        + f"SOURCE_REFS = {source_refs!r}\n"
+        + "args = sys.argv[1:]\n"
+        + "if len(args) >= 3 and args[0] == '-C' and args[1] in SOURCE_REFS:\n"
+        + "    source, command = args[1], args[2]\n"
+        + "    if command == 'rev-parse' and len(args) == 4 and args[3] in SOURCE_REFS[source]:\n"
+        + "        print(SOURCE_REFS[source][args[3]])\n"
+        + "        raise SystemExit(0)\n"
+        + "    if command == 'status':\n"
+        + "        required = {'--porcelain', '--ignored=matching', '--untracked-files=all'}\n"
+        + "        if not required.issubset(args):\n"
+        + "            raise SystemExit(125)\n"
+        + "        if os.environ.get('S3_TEST_SOURCE_STATUS_ERROR') == source:\n"
+        + "            raise SystemExit(17)\n"
+        + "        if os.environ.get('S3_TEST_SOURCE_STATUS_DIRTY') == source:\n"
+        + "            print('!! nested/ignored/.fixture')\n"
+        + "        raise SystemExit(0)\n"
+        + "raise SystemExit(subprocess.call([REAL_GIT, *args]))\n",
+        encoding="utf-8",
+    )
+    git_shim.chmod(0o755)
     from scripts.release_qualification.first_stable_s3 import _EXPORT, _FIXTURE_SHA
     from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
 
@@ -504,6 +561,57 @@ def test_workflow_checks_real_report_before_upload(
             row["result"] = "FAIL"
             row["stage"] = "final-integrity"
             row["failure_class"] = "ValueError"
+        if mutation == "incomplete-rollback-evidence":
+            row["result"] = "FAIL"
+            row["stage"] = "rollback-nested-read"
+            row["failure_class"] = "ValueError"
+            row["stages"] = {}
+            for name in (
+                "binding",
+                "locked_export_sha256",
+                "profile_sha256",
+                "baseline",
+                "baseline_restored",
+                "installed_rc2",
+            ):
+                row.pop(name, None)
+        if mutation == "restored-record-mismatch":
+            row["result"] = "FAIL"
+            row["stage"] = "rollback-nested-read"
+            row["failure_class"] = "ValueError"
+            row["stages"]["rollback"]["parser_record_sha256"] = "a" * 64
+        if mutation == "rollback-record-mismatch":
+            row["result"] = "FAIL"
+            row["stage"] = "rollback-nested-read"
+            row["failure_class"] = "ValueError"
+            row["stages"]["rollback"]["parser_record_sha256"] = "a" * 64
+            row.pop("baseline_restored")
+        if mutation == "early-binding":
+            row["result"] = "FAIL"
+            row["stage"] = "installer-version"
+            row["failure_class"] = "ValueError"
+            row["operations"] = []
+        if mutation == "early-sdist-build":
+            row = rows["clean-sdist"]
+            report = reports / "clean-sdist.json"
+            row["result"] = "FAIL"
+            row["stage"] = "new-venv"
+            row["failure_class"] = "ValueError"
+            row["operations"] = row["operations"][:2]
+        if mutation == "early-installed-receipt":
+            row["result"] = "FAIL"
+            row["stage"] = "rc2-nested-read"
+            row["failure_class"] = "ValueError"
+            nested_index = next(
+                index
+                for index, event in enumerate(row["operations"])
+                if event["name"] == row["stage"]
+            )
+            row["operations"] = row["operations"][: nested_index + 1]
+            row["operations"][-1]["exit"] = 1
+            row["stages"].pop("rc2", None)
+            row["stages"].pop("rollback", None)
+            row.pop("baseline_restored", None)
         if mutation == "impossible-stage":
             row["result"] = "FAIL"
             row["stage"] = "admission"
@@ -533,6 +641,17 @@ def test_workflow_checks_real_report_before_upload(
             row["sdist_build"]["provisioning"]["environment"]["python_executable_sha256"] = "a" * 64
         if mutation == "sensitive-field":
             row["stages"]["rc2"]["stderr"] = "/Users/fixture/secret"
+        if mutation == "installed-schema-bool":
+            row["installed_rc2"]["installed"]["schema_version"] = True
+        if mutation == "installed-generator":
+            row["installed_rc2"]["installed"]["build_generator"] = {
+                "name": "untrusted-generator",
+                "version": "84.1.0",
+            }
+        if mutation == "nested-inventory-value":
+            row["stages"]["rollback"]["inventory"]["unexpected-package"] = {"version": "1.0"}
+        if mutation == "missing-captured-digest":
+            row["operations"][0]["stdout_sha256"] = None
         if mutation and mutation.startswith("acquisition-"):
             for name in tuple(row):
                 if name not in {
@@ -593,7 +712,7 @@ def test_workflow_checks_real_report_before_upload(
         ["/bin/bash", "--noprofile", "--norc", "-c", script],
         cwd=checkout,
         env={
-            "PATH": os.defpath,
+            "PATH": str(fake_bin) + os.pathsep + os.defpath,
             "S3_TOOLS": sys.executable,
             "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
             "S3_ROOT": str(tmp_path),
@@ -602,12 +721,28 @@ def test_workflow_checks_real_report_before_upload(
             "SELECTED_VERIFIER": sha,
             "GITHUB_RUN_ID": "10",
             "CASES_OUTCOME": outcome,
+            "S3_TEST_SOURCE_STATUS_ERROR": (
+                "s3-producer" if mutation == "git-source-status-error" else ""
+            ),
+            "S3_TEST_SOURCE_STATUS_DIRTY": (
+                "s3-producer" if mutation == "ignored-nested-source" else ""
+            ),
         },
         capture_output=True,
         check=False,
         timeout=10,
     )
     assert (completed.returncode == 0) is allowed, completed.stderr
+
+
+def _operation_event(name: str, *, exit_code: int = 0) -> dict[str, Any]:
+    captured = name == "installer-version" or name.endswith(("-inventory", "-nested-read"))
+    return {
+        "name": name,
+        "exit": exit_code,
+        "cleanup": "verified",
+        "stdout_sha256": "e" * 64 if captured else None,
+    }
 
 
 def _example_sdist_report(
@@ -684,7 +819,7 @@ def _example_sdist_report(
         },
         "uv_sha256": "5" * 64,
         "operations": [
-            {"name": name, "exit": 0, "cleanup": "verified", "stdout_sha256": None}
+            _operation_event(name)
             for name in (
                 "installer-version",
                 "rc-export",
@@ -760,12 +895,15 @@ def _example_sdist_report(
                 "python_version": "3.12.16",
                 "location_class": "isolated-venv-site-packages",
                 "dependencies": packages,
+                "build_generator": {"name": "setuptools", "version": "84.1.0"},
                 "dependency_sha256": hashlib.sha256(
                     json.dumps([[parser, "1.11.4"]], separators=(",", ":")).encode()
                 ).hexdigest(),
                 "record_sha256": record,
                 "resource_sha256": "d" * 64,
                 "tck_outcomes": ["PASS"] * 3,
+                "schema_version": 2,
+                "windows_launcher": None,
             },
         },
     }
@@ -810,10 +948,7 @@ def _example_case_report(
             "export_sha256": "f" * 64,
         }
         row["baseline_restored"] = True
-    row["operations"] = [
-        {"name": name, "exit": 0, "cleanup": "verified", "stdout_sha256": None}
-        for name in _case_operations(baseline)
-    ]
+    row["operations"] = [_operation_event(name) for name in _case_operations(baseline)]
     return row
 
 
@@ -865,7 +1000,7 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
     }
     row["stages"].update(baseline=stage, rollback=deepcopy(stage))
     row["operations"] = [
-        {"name": name, "exit": 0, "cleanup": "verified", "stdout_sha256": None}
+        _operation_event(name)
         for name in (
             "installer-version",
             "rc-export",

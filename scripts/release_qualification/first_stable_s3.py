@@ -640,6 +640,10 @@ def _case_operations(baseline: str | None) -> list[str]:
     ]
 
 
+def _captures_output(name: str) -> bool:
+    return name == "installer-version" or name.endswith(("-inventory", "-nested-read"))
+
+
 def _check_sdist(row: dict[str, Any], row_key: str, target: str, run: int) -> None:
     selected = row["sdist_build"]
     _need(set(selected) == {"receipt", "descriptor", "provisioning"}, "sdist evidence")
@@ -746,6 +750,56 @@ def _check_sdist(row: dict[str, Any], row_key: str, target: str, run: int) -> No
     )
 
 
+def _check_installed_receipt(
+    installed: dict[str, Any], kind: str, operating_system: str, architecture: str, label: str
+) -> None:
+    expected_fields = set(InstalledReceipt.__dataclass_fields__)
+    _need(
+        isinstance(installed, dict) and set(installed) == expected_fields,
+        f"{label} exact installed receipt fields",
+    )
+    _need(
+        type(installed["schema_version"]) is int
+        and installed["schema_version"] == 2
+        and installed["kind"] == kind
+        and (installed["operating_system"], installed["architecture"])
+        == (operating_system, architecture)
+        and installed["version"] == _RC
+        and installed["python_version"] == _PYTHON
+        and installed["location_class"] == "isolated-venv-site-packages"
+        and installed["windows_launcher"] is None
+        and installed["tck_outcomes"] == ["PASS"] * 3
+        and all(
+            _hash_field(installed[name])
+            for name in ("record_sha256", "resource_sha256", "dependency_sha256")
+        ),
+        f"{label} installed contract",
+    )
+    generator = installed["build_generator"]
+    _need(
+        isinstance(generator, dict)
+        and set(generator) == {"name", "version"}
+        and generator["name"] == "setuptools"
+        and isinstance(generator["version"], str)
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}", generator["version"]),
+        f"{label} build generator",
+    )
+    dependencies = installed["dependencies"]
+    _need(
+        isinstance(dependencies, list)
+        and all(
+            isinstance(item, dict)
+            and set(item) == {"name", "version"}
+            and isinstance(item["name"], str)
+            and canonicalize_name(item["name"]) == item["name"]
+            and isinstance(item["version"], str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}", item["version"])
+            for item in dependencies
+        ),
+        f"{label} dependencies",
+    )
+
+
 def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
     baseline = _CASES[case]
     sdist = case == "clean-sdist"
@@ -777,27 +831,16 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
             "original_artifact",
             "installed",
         }
+        and type(installed_row["schema_version"]) is int
         and installed_row["schema_version"] == 1
         and (installed_row["source_commit"], installed_row["source_tree"]) == (RC_COMMIT, RC_TREE)
         and installed_row["row_key"] == row_key
         and installed_row["candidate_tag"] == TAG
         and installed_row["original_artifact"]
-        == dict(zip(("name", "size", "sha256"), original, strict=True))
-        and installed["kind"] == kind
-        and set(installed).issubset(InstalledReceipt.__dataclass_fields__)
-        and (installed["operating_system"], installed["architecture"])
-        == (observed_os.lower(), machine)
-        and installed["version"] == _RC
-        and installed["python_version"] == _PYTHON
-        and installed["location_class"] == "isolated-venv-site-packages"
-        and installed.get("windows_launcher") is None
-        and installed["tck_outcomes"] == ["PASS"] * 3
-        and all(
-            _hash_field(installed[name])
-            for name in ("record_sha256", "resource_sha256", "dependency_sha256")
-        ),
+        == dict(zip(("name", "size", "sha256"), original, strict=True)),
         "installed contract receipt",
     )
+    _check_installed_receipt(installed, kind, observed_os.lower(), machine, "PASS")
     stages = row["stages"]
     expected_stages = {"rc2": (_RC, "1.11.4")}
     if baseline is not None:
@@ -817,8 +860,16 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
             }
             and stage["version"] == version
             and stage["fixture_sha256"] == _FIXTURE_SHA
+            and isinstance(stage["inventory"], dict)
             and stage["inventory"]["matryca-plumber"] == version
             and stage["inventory"]["logseq-matryca-parser"] == parser
+            and all(
+                isinstance(package, str)
+                and canonicalize_name(package) == package
+                and isinstance(package_version, str)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}", package_version)
+                for package, package_version in stage["inventory"].items()
+            )
             and _hash_field(stage["plumber_record_sha256"])
             and _hash_field(stage["parser_record_sha256"]),
             "synthetic read and installed inventory",
@@ -927,7 +978,11 @@ def _check_report(
             set(event) == {"name", "exit", "cleanup", "stdout_sha256"}
             and event["cleanup"] == "verified"
             and type(event["exit"]) is int
-            and (event["stdout_sha256"] is None or _hash_field(event["stdout_sha256"]))
+            and (
+                _hash_field(event["stdout_sha256"])
+                if _captures_output(event["name"])
+                else event["stdout_sha256"] is None
+            )
             and (event["exit"] == 0 or (not passing and index == len(statuses) - 1))
             for index, event in enumerate(statuses)
         ),
@@ -1000,6 +1055,8 @@ def _check_failure_progress(row: dict[str, Any], names: list[str], baseline: str
     )
     if len(events) == index + 1 and events[-1]["exit"] != 0:
         _need(row["failure_class"] == "ValueError", "child failure class")
+    elif len(events) == index + 1:
+        _need(stage == "rollback-nested-read", "successful command has no attested failure")
     return len(events) - (1 if events and events[-1]["exit"] != 0 else 0)
 
 
@@ -1013,6 +1070,83 @@ def _check_failure_evidence(
 ) -> None:
     """Validate every partial observation retained by a failing case report."""
     baseline = _CASES[case]
+    stage_name = row["stage"]
+    if stage_name in {"installer-version", "public-acquisition"}:
+        _need(
+            not {
+                "binding",
+                "locked_export_sha256",
+                "profile_sha256",
+                "baseline",
+                "baseline_restored",
+                "sdist_build",
+                "installed_rc2",
+            }
+            & set(row)
+            and not row["stages"],
+            "pre-install failure has no later evidence",
+        )
+    else:
+        _need("binding" in row, "post-acquisition failure retains producer binding")
+        if stage_name == "rc-export":
+            if (
+                len(row["operations"]) > names.index("rc-export")
+                and row["operations"][names.index("rc-export")]["exit"] == 0
+            ):
+                _need("locked_export_sha256" in row, "completed RC export is recorded")
+        else:
+            _need(
+                "locked_export_sha256" in row and "profile_sha256" in row,
+                "post-export failure retains locked profile",
+            )
+        stage_index = (
+            names.index("rc2-nested-read") + 1
+            if stage_name == "installed-contract-verification"
+            else 3
+            if stage_name == "locked-sdist-build"
+            else names.index(stage_name)
+            if stage_name in names
+            else -1
+        )
+        if baseline is not None and stage_index >= 0:
+            _need(
+                stage_index <= names.index("historical-export") or "baseline" in row,
+                "post-export transition failure retains baseline binding",
+            )
+            _need(
+                stage_index <= names.index("baseline-nested-read") or "baseline" in row["stages"],
+                "post-baseline-read failure retains baseline observation",
+            )
+            _need(
+                stage_index <= names.index("rc2-nested-read") or "rc2" in row["stages"],
+                "post-RC2-read failure retains RC2 observation",
+            )
+        if case == "clean-sdist" and stage_index >= 0:
+            _need(
+                stage_name == "locked-sdist-build"
+                or stage_index < names.index("install-locked-closure")
+                or "sdist_build" in row,
+                "post-build installation failure retains sdist evidence",
+            )
+        if "sdist_build" in row:
+            _need(
+                stage_name == "locked-sdist-build"
+                or stage_index >= names.index("install-locked-closure"),
+                "sdist build receipt follows completed builder stage",
+            )
+        if stage_name in names and names.index(stage_name) > names.index("rc2-nested-read"):
+            _need("installed_rc2" in row, "post-contract failure retains installed receipt")
+        if "installed_rc2" in row:
+            _need(
+                stage_name == "installed-contract-verification"
+                or (
+                    stage_name in names and names.index(stage_name) > names.index("rc2-nested-read")
+                ),
+                "installed receipt follows contract verification",
+            )
+        if stage_name == "installed-contract-verification":
+            _need("rc2" in row["stages"], "contract verification follows RC2 nested read")
+
     if "binding" in row:
         _need(row["binding"] == json.loads(_RC_BINDING.to_json()), "partial producer binding")
         _need(completed >= 1, "binding follows public acquisition")
@@ -1101,9 +1235,27 @@ def _check_failure_evidence(
         _need(
             baseline is not None
             and row["baseline_restored"] is True
+            and "baseline" in stages
             and "rollback" in stages
+            and stages["baseline"] == stages["rollback"]
             and completed == len(names),
             "rollback evidence follows complete restoration",
+        )
+    if stage_name == "rollback-nested-read":
+        _need(
+            "baseline" in stages
+            and "rollback" in stages
+            and not row.get("baseline_restored", False)
+            and stages["baseline"]["inventory"] == stages["rollback"]["inventory"]
+            and (
+                stages["baseline"]["plumber_record_sha256"],
+                stages["baseline"]["parser_record_sha256"],
+            )
+            != (
+                stages["rollback"]["plumber_record_sha256"],
+                stages["rollback"]["parser_record_sha256"],
+            ),
+            "rollback failure is attested by differing RECORD digests",
         )
 
 
@@ -1138,35 +1290,12 @@ def _check_partial_installed_evidence(row: dict[str, Any], target: str, case: st
         and receipt["candidate_tag"] == TAG
         and receipt["original_artifact"] == original
         and isinstance(installed, dict)
-        and set(installed).issubset(InstalledReceipt.__dataclass_fields__)
-        and installed["kind"] == kind
-        and (installed["operating_system"], installed["architecture"])
-        == (observed_os.lower(), machine)
-        and installed["version"] == _RC
-        and installed["python_version"] == _PYTHON
-        and installed["location_class"] == "isolated-venv-site-packages"
-        and installed.get("windows_launcher") is None
-        and installed["tck_outcomes"] == ["PASS"] * 3
-        and all(
-            _hash_field(installed[name])
-            for name in ("record_sha256", "resource_sha256", "dependency_sha256")
-        ),
+        and type(receipt["schema_version"]) is int
+        and receipt["schema_version"] == 1,
         "partial installed receipt",
     )
-    dependencies = installed.get("dependencies") if isinstance(installed, dict) else None
-    _need(isinstance(dependencies, list), "partial dependency list")
-    _need(
-        all(
-            isinstance(item, dict)
-            and set(item) == {"name", "version"}
-            and isinstance(item["name"], str)
-            and canonicalize_name(item["name"]) == item["name"]
-            and isinstance(item["version"], str)
-            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}", item["version"])
-            for item in dependencies
-        ),
-        "partial dependency rows",
-    )
+    _check_installed_receipt(installed, kind, observed_os.lower(), machine, "partial")
+    dependencies = installed["dependencies"]
     normalized = [(item["name"], item["version"]) for item in dependencies]
     _need(
         len(dict(normalized)) == len(normalized)
