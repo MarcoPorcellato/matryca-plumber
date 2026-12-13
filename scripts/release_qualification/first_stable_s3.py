@@ -1,4 +1,4 @@
-"""Qualify only the missing ordinary public RC1 installations on hosted POSIX."""
+"""Qualify only the missing ordinary public RC2 installations on hosted POSIX."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ from scripts.release_qualification.first_stable_s3_probe import FIXTURE
 from scripts.release_qualification.installed import InstalledReceipt
 
 _PYTHON = "3.12.16"
-_RC = "2.1.0rc1"
+_RC = "2.1.0rc2"
 _EXPORT = "1547eb0a8e3eae63b3063b6e7e91e5928d0e26a79b80f0f6b7a2fdf7b84ada5e"
 _BUILDER_LOCK = "742a4abf69cdd39bada5b1ce8cd6169ce418c8f20b3527885826e7175b2c66b5"
 _BUILDER_RECIPE = "7cf9b4f74bf76b7f59e46d2b29570613c28f8ad95949039db189ea1104521b1d"
@@ -63,11 +63,7 @@ def select_case(
     target: str, case: str, builder: Path | None, baseline_source: Path | None
 ) -> tuple[Literal["wheel", "sdist"], str | None]:
     """Reject any platform, case or auxiliary input outside the S3 follow-up."""
-    if (
-        case not in _CASES
-        or target not in HOSTS
-        or (target == "macos-arm64" and case != "clean-sdist")
-    ):
+    if case not in _CASES or target not in HOSTS:
         raise ValueError("Unselected S3 case or platform.")
     baseline = _CASES[case]
     kind: Literal["wheel", "sdist"] = "sdist" if case == "clean-sdist" else "wheel"
@@ -146,12 +142,23 @@ def _disk(root: Path) -> None:
         raise OSError("Disposable hosted S3 disk reserve unmet.")
 
 
+def _selected_verifier() -> str:
+    verifier = os.environ.get("GITHUB_SHA", "")
+    if (
+        re.fullmatch(r"[0-9a-f]{40}", verifier) is None
+        or os.environ.get("SELECTED_VERIFIER") != verifier
+    ):
+        raise ValueError("Selected verifier does not match the hosted commit.")
+    return verifier
+
+
 def _admit_host(target: str, runtime: Path) -> dict[str, Any]:
     if (
         os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
         or os.environ.get("GITHUB_REPOSITORY") != "MarcoPorcellato/matryca-plumber"
         or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
-        or os.environ.get("GITHUB_REF") != "refs/heads/main"
+        or os.environ.get("GITHUB_REF") != "refs/heads/qualification/s3-public-rc2"
+        or os.environ.get("SELECTED_VERIFIER") != os.environ.get("GITHUB_SHA")
         or os.environ.get("GITHUB_REF_PROTECTED") != "true"
         or os.environ.get("GITHUB_WORKFLOW_SHA") != os.environ.get("GITHUB_SHA")
         or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
@@ -458,6 +465,7 @@ def qualify(args: argparse.Namespace) -> None:
         result["stage"] = "public-acquisition"
         originals = work / "public"
         binding = acquire_public(originals, version, checkpoint=acquisition)
+        result["stage"] = "rc-export"
         result["binding"] = json.loads(binding.to_json())
         rc_export = case.export(source, work / "runtime-lock.txt", rc=True)
         profile = resolve_profile(rc_export, "current", target, _PYTHON)
@@ -511,7 +519,7 @@ def qualify(args: argparse.Namespace) -> None:
                 strict=True,
             ):
                 case.run(step, command)
-        case.observe("rc1", expected, _RC)
+        case.observe("rc2", expected, _RC)
         result["stage"] = "installed-contract-verification"
         row = work / "installed-row.json"
         verify_and_write_installed_row(
@@ -524,7 +532,7 @@ def qualify(args: argparse.Namespace) -> None:
             source_root=source,
             originals=originals / "dist",
         )
-        result["installed_rc1"] = json.loads(row.read_bytes())
+        result["installed_rc2"] = json.loads(row.read_bytes())
         if version is not None and baseline is not None and prior is not None:
             case.sync("rollback", historical, baseline, BASELINES[version].wheel_sha256)
             restored = case.observe("rollback", historical_expected, version)
@@ -546,7 +554,13 @@ def qualify(args: argparse.Namespace) -> None:
             raise ValueError("S3 runtime, installer or fixture changed during the case.")
         result["result"] = "PASS"
     except BaseException as error:
-        result["failure_class"] = type(error).__name__
+        result["failure_class"] = (
+            "OSError"
+            if isinstance(error, OSError)
+            else "ValueError"
+            if isinstance(error, ValueError)
+            else type(error).__name__
+        )
         if result["stage"] == "public-acquisition" and isinstance(error, (OSError, ValueError)):
             result["acquisition_diagnostic"] = acquisition.diagnostic(error)
         raise
@@ -619,9 +633,9 @@ def _case_operations(baseline: str | None) -> list[str]:
         "rc-export",
         "new-venv",
         *install,
-        "rc1-dependency-check",
-        "rc1-inventory",
-        "rc1-nested-read",
+        "rc2-dependency-check",
+        "rc2-inventory",
+        "rc2-nested-read",
         *rollback,
     ]
 
@@ -744,7 +758,7 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
         and _hash_field(row["profile_sha256"]),
         "final binding and locked profile",
     )
-    installed_row = row["installed_rc1"]
+    installed_row = row["installed_rc2"]
     installed = installed_row["installed"]
     original = (
         (_RC_BINDING.sdist_name, _RC_BINDING.sdist_size, _RC_BINDING.sdist_sha256)
@@ -785,7 +799,7 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
         "installed contract receipt",
     )
     stages = row["stages"]
-    expected_stages = {"rc1": (_RC, "1.11.4")}
+    expected_stages = {"rc2": (_RC, "1.11.4")}
     if baseline is not None:
         parser = "1.7.1" if baseline == "2.0.0" else "1.9.0"
         expected_stages.update(baseline=(baseline, parser), rollback=(baseline, parser))
@@ -814,7 +828,7 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
     _need(
         all(set(item) == {"name", "version"} for item in dependencies)
         and len(dict(normalized)) == len(normalized)
-        and stages["rc1"]["inventory"] == {"matryca-plumber": _RC, **dict(normalized)}
+        and stages["rc2"]["inventory"] == {"matryca-plumber": _RC, **dict(normalized)}
         and installed["dependency_sha256"]
         == hashlib.sha256(json.dumps(normalized, separators=(",", ":")).encode()).hexdigest(),
         "bound dependency inventory",
@@ -859,7 +873,7 @@ def _check_report(
         "run_attempt": 1,
     }
     required = {*common, "runtime", "uv_sha256", "result", "stage", "operations", "stages"}
-    evidence = {"binding", "locked_export_sha256", "profile_sha256", "installed_rc1"}
+    evidence = {"binding", "locked_export_sha256", "profile_sha256", "installed_rc2"}
     if case == "clean-sdist":
         evidence.add("sdist_build")
     baseline = _CASES[case]
@@ -893,12 +907,12 @@ def _check_report(
         and _hash_field(runtime["executable_sha256"]),
         "runtime identity and verified cleanup",
     )
-    statuses = row["operations"]
     passing = row["result"] == "PASS"
     _need(
-        passing or (fail_allowed and row["result"] == "FAIL" and "failure_class" in row),
+        passing or (fail_allowed and row["result"] == "FAIL"),
         "terminal outcome",
     )
+    statuses = row["operations"]
     if "acquisition_diagnostic" in row:
         _need(
             not passing
@@ -924,6 +938,243 @@ def _check_report(
             set(row) == required | evidence and len(statuses) == len(names), "complete PASS fields"
         )
         _check_pass(row, target, case, run)
+    else:
+        fail_evidence = evidence | {"baseline", "baseline_restored"}
+        _need(
+            type(row.get("failure_class")) is str
+            and row["failure_class"] in {"OSError", "ValueError"}
+            and required | {"failure_class"} <= set(row)
+            and set(row).issubset(
+                required | fail_evidence | {"failure_class", "acquisition_diagnostic"}
+            ),
+            "closed FAIL schema and failure class",
+        )
+        completed = _check_failure_progress(row, names, baseline)
+        _check_failure_evidence(row, target, case, run, completed, names)
+
+
+def _check_failure_progress(row: dict[str, Any], names: list[str], baseline: str | None) -> int:
+    """Bind FAIL stage and operation receipt to one possible execution prefix."""
+    stage = row["stage"]
+    events = row["operations"]
+    if stage == "public-acquisition":
+        _need(
+            [event["name"] for event in events] == ["installer-version"]
+            and events[0]["exit"] == 0
+            and "acquisition_diagnostic" in row,
+            "public acquisition failure progress",
+        )
+        _need(
+            not {"binding", "locked_export_sha256", "profile_sha256", "sdist_build"} & set(row),
+            "public acquisition failure has no post-acquisition evidence",
+        )
+        return 1
+    if stage == "locked-sdist-build":
+        _need(
+            row["case"] == "clean-sdist"
+            and [event["name"] for event in events] == names[:3]
+            and all(event["exit"] == 0 for event in events)
+            and "acquisition_diagnostic" not in row,
+            "sdist build failure progress",
+        )
+        return 3
+    if stage == "installed-contract-verification":
+        endpoint = names.index("rc2-nested-read") + 1
+        _need(
+            len(events) == endpoint
+            and [event["name"] for event in events] == names[:endpoint]
+            and all(event["exit"] == 0 for event in events)
+            and "acquisition_diagnostic" not in row,
+            "installed contract failure progress",
+        )
+        return endpoint
+    if stage == "final-integrity":
+        _need(False, "final integrity failure is not independently attested")
+    _need(stage in names and "acquisition_diagnostic" not in row, "known failure stage")
+    index = names.index(stage)
+    _need(
+        len(events) in {index, index + 1}
+        and [event["name"] for event in events] == names[: len(events)]
+        and all(event["exit"] == 0 for event in events[:index]),
+        "operation failure progress",
+    )
+    if len(events) == index + 1 and events[-1]["exit"] != 0:
+        _need(row["failure_class"] == "ValueError", "child failure class")
+    return len(events) - (1 if events and events[-1]["exit"] != 0 else 0)
+
+
+def _check_failure_evidence(
+    row: dict[str, Any],
+    target: str,
+    case: str,
+    run: int,
+    completed: int,
+    names: list[str],
+) -> None:
+    """Validate every partial observation retained by a failing case report."""
+    baseline = _CASES[case]
+    if "binding" in row:
+        _need(row["binding"] == json.loads(_RC_BINDING.to_json()), "partial producer binding")
+        _need(completed >= 1, "binding follows public acquisition")
+    if "locked_export_sha256" in row:
+        _need(row["locked_export_sha256"] == _EXPORT, "partial locked export")
+        _need(
+            completed >= names.index("rc-export") + 1,
+            "locked export follows successful RC export",
+        )
+    if "profile_sha256" in row:
+        _need(_hash_field(row["profile_sha256"]), "partial profile digest")
+        _need(
+            completed >= names.index("rc-export") + 1,
+            "profile follows successful RC export",
+        )
+    if "sdist_build" in row:
+        _need(
+            case == "clean-sdist" and "binding" in row,
+            "sdist evidence belongs to bound sdist case",
+        )
+        _check_sdist(row, f"current-{target}-cpython-{_PYTHON}-sdist", target, run)
+        _need(completed >= 3, "sdist evidence follows builder completion")
+    if "baseline" in row:
+        _need(baseline is not None, "baseline evidence belongs to transition case")
+        pin = BASELINES[baseline]
+        selected = row["baseline"]
+        _need(
+            set(selected)
+            == {"source_commit", "source_tree", "wheel_name", "wheel_sha256", "export_sha256"}
+            and (
+                selected["source_commit"],
+                selected["source_tree"],
+                selected["wheel_name"],
+                selected["wheel_sha256"],
+            )
+            == (pin.commit, pin.tree, pin.wheel_name, pin.wheel_sha256)
+            and _hash_field(selected["export_sha256"])
+            and completed >= names.index("historical-export") + 1,
+            "partial baseline evidence",
+        )
+    stages = row["stages"]
+    expected_stages = {"rc2": (_RC, "1.11.4")}
+    if baseline is not None:
+        parser = "1.7.1" if baseline == "2.0.0" else "1.9.0"
+        expected_stages.update(baseline=(baseline, parser), rollback=(baseline, parser))
+    _need(set(stages).issubset(expected_stages), "partial stage names")
+    for name, stage in stages.items():
+        version, parser = expected_stages[name]
+        inventory = stage.get("inventory")
+        _need(
+            set(stage)
+            == {
+                "version",
+                "inventory",
+                "fixture_sha256",
+                "plumber_record_sha256",
+                "parser_record_sha256",
+            }
+            and stage["version"] == version
+            and stage["fixture_sha256"] == _FIXTURE_SHA
+            and isinstance(inventory, dict)
+            and inventory.get("matryca-plumber") == version
+            and inventory.get("logseq-matryca-parser") == parser
+            and all(
+                isinstance(package, str)
+                and canonicalize_name(package) == package
+                and isinstance(package_version, str)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}", package_version)
+                for package, package_version in inventory.items()
+            )
+            and _hash_field(stage["plumber_record_sha256"])
+            and _hash_field(stage["parser_record_sha256"]),
+            "partial installed stage evidence",
+        )
+        endpoint = names.index(f"{name}-nested-read") + 1
+        _need(completed >= endpoint, "stage evidence follows nested read")
+    if "installed_rc2" in row:
+        _need(
+            "rc2" in stages and "binding" in row,
+            "installed receipt requires bound RC2 read evidence",
+        )
+        endpoint = names.index("rc2-nested-read") + 1
+        _need(completed >= endpoint, "installed receipt follows RC2 nested read")
+        _check_partial_installed_evidence(row, target, case)
+    if "baseline_restored" in row:
+        _need(
+            baseline is not None
+            and row["baseline_restored"] is True
+            and "rollback" in stages
+            and completed == len(names),
+            "rollback evidence follows complete restoration",
+        )
+
+
+def _check_partial_installed_evidence(row: dict[str, Any], target: str, case: str) -> None:
+    """Validate installed receipt retained by failure after contract inspection."""
+    receipt = row["installed_rc2"]
+    installed = receipt.get("installed") if isinstance(receipt, dict) else None
+    kind = "sdist" if case == "clean-sdist" else "wheel"
+    artifact = (
+        (_RC_BINDING.sdist_name, _RC_BINDING.sdist_size, _RC_BINDING.sdist_sha256)
+        if kind == "sdist"
+        else (_RC_BINDING.wheel_name, _RC_BINDING.wheel_size, _RC_BINDING.wheel_sha256)
+    )
+    original = dict(zip(("name", "size", "sha256"), artifact, strict=True))
+    observed_os, machine = HOSTS[target]
+    _need(
+        isinstance(receipt, dict)
+        and set(receipt)
+        == {
+            "schema_version",
+            "row_key",
+            "source_commit",
+            "source_tree",
+            "candidate_tag",
+            "original_artifact",
+            "installed",
+        }
+        and type(receipt["schema_version"]) is int
+        and receipt["schema_version"] == 1
+        and (receipt["source_commit"], receipt["source_tree"]) == (RC_COMMIT, RC_TREE)
+        and receipt["row_key"] == f"current-{target}-cpython-{_PYTHON}-{kind}"
+        and receipt["candidate_tag"] == TAG
+        and receipt["original_artifact"] == original
+        and isinstance(installed, dict)
+        and set(installed).issubset(InstalledReceipt.__dataclass_fields__)
+        and installed["kind"] == kind
+        and (installed["operating_system"], installed["architecture"])
+        == (observed_os.lower(), machine)
+        and installed["version"] == _RC
+        and installed["python_version"] == _PYTHON
+        and installed["location_class"] == "isolated-venv-site-packages"
+        and installed.get("windows_launcher") is None
+        and installed["tck_outcomes"] == ["PASS"] * 3
+        and all(
+            _hash_field(installed[name])
+            for name in ("record_sha256", "resource_sha256", "dependency_sha256")
+        ),
+        "partial installed receipt",
+    )
+    dependencies = installed.get("dependencies") if isinstance(installed, dict) else None
+    _need(isinstance(dependencies, list), "partial dependency list")
+    _need(
+        all(
+            isinstance(item, dict)
+            and set(item) == {"name", "version"}
+            and isinstance(item["name"], str)
+            and canonicalize_name(item["name"]) == item["name"]
+            and isinstance(item["version"], str)
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}", item["version"])
+            for item in dependencies
+        ),
+        "partial dependency rows",
+    )
+    normalized = [(item["name"], item["version"]) for item in dependencies]
+    _need(
+        len(dict(normalized)) == len(normalized)
+        and row["stages"]["rc2"]["inventory"] == {"matryca-plumber": _RC, **dict(normalized)}
+        and installed["dependency_sha256"]
+        == hashlib.sha256(json.dumps(normalized, separators=(",", ":")).encode()).hexdigest(),
+        "partial dependency receipt",
+    )
 
 
 def verify_reports(reports: Path, target: str, outcome: str, verifier: str, run: int) -> None:
@@ -936,7 +1187,7 @@ def verify_reports(reports: Path, target: str, outcome: str, verifier: str, run:
         and reports.is_dir(),
         "hosted workflow context or report directory",
     )
-    cases = ["clean-sdist"] if target == "macos-arm64" else list(_CASES)
+    cases = list(_CASES)
     observed = {entry.name for entry in reports.iterdir()}
     selected = cases[: len(observed)]
     _need(
@@ -971,11 +1222,12 @@ def _reports_main(argv: list[str]) -> int:
     parser.add_argument("--outcome", required=True)
     args = parser.parse_args(argv)
     try:
+        verifier = _selected_verifier()
         verify_reports(
             args.reports,
             args.target,
             args.outcome,
-            os.environ["GITHUB_SHA"],
+            verifier,
             int(os.environ["GITHUB_RUN_ID"]),
         )
     except (OSError, ValueError, TypeError, KeyError):

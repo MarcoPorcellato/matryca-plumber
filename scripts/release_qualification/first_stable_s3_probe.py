@@ -18,7 +18,7 @@ from importlib.machinery import PathFinder
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
 
-VERSIONS = ("2.0.0", "2.1.0a4", "2.1.0rc1")
+VERSIONS = ("2.0.0", "2.1.0a4", "2.1.0rc2")
 FIXTURE = b"- S3 synthetic parent\n\t- S3 synthetic child\n"
 MAX_RECORD = 8 * 1024 * 1024
 MAX_FILE = 64 * 1024 * 1024

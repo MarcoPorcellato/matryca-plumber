@@ -55,6 +55,7 @@ def test_source_rejects_symlink_checkout(tmp_path: Path) -> None:
 
 
 def test_baseline_identities_are_closed_and_pinned() -> None:
+    from scripts.release_qualification import first_stable_s3_inputs as inputs
     from scripts.release_qualification.first_stable_s3_inputs import (
         _RC_BINDING,
         BASELINES,
@@ -65,21 +66,38 @@ def test_baseline_identities_are_closed_and_pinned() -> None:
         TAG,
     )
 
-    assert TAG == "v2.1.0-rc.1"
-    assert RC_TAG_OBJECT == "959ad1ce70d956aa6085bc5d1e0acc9853621e8b"
-    assert RC_PUBLISHER_RUN == 45996481639
-    assert RC_COMMIT == "4080f69ffc7d69edda27886530ce2932a6ee3fed"
-    assert RC_TREE == "d9d2ed439e8be446ff4ec1604807f788935060c4"
-    assert _RC_BINDING.version == "2.1.0rc1"
-    assert _RC_BINDING.wheel_name == "matryca_plumber-2.1.0rc1-py3-none-any.whl"
-    assert _RC_BINDING.wheel_size == 768_440
+    assert TAG == "v2.1.0-rc.2"
+    assert RC_TAG_OBJECT == "a65cb89bbf07bf2fe1792c223bb260b205477975"
+    assert RC_PUBLISHER_RUN == 49119276322
+    assert RC_COMMIT == "313b0ae42152830f211ee01738b7a4c2fdb5c704"
+    assert RC_TREE == "bae2271ef2c080df83b57b0bac0d9612fc586bc0"
+    assert _RC_BINDING.version == "2.1.0rc2"
+    assert _RC_BINDING.wheel_name == "matryca_plumber-2.1.0rc2-py3-none-any.whl"
+    assert _RC_BINDING.wheel_size == 779_248
     assert _RC_BINDING.wheel_sha256 == (
-        "e7fc25eca467bdc67da5b35540d2779618c8c022b2b56578934cde399d1b8a88"
+        "fda9e7a88090165fcf967a156f6060d3eab9d8d7b773987e71f2e9355d8461ec"
     )
-    assert _RC_BINDING.sdist_name == "matryca_plumber-2.1.0rc1.tar.gz"
-    assert _RC_BINDING.sdist_size == 1_115_739
+    assert _RC_BINDING.sdist_name == "matryca_plumber-2.1.0rc2.tar.gz"
+    assert _RC_BINDING.sdist_size == 1_153_437
     assert _RC_BINDING.sdist_sha256 == (
-        "2b728f46f1eb9ebaff6716053aa92675c6fa47dc90e4d6de22a6a5ace0de7867"
+        "0f5092a8c3ca37800e318b10747fbafe4d4d3b15da8b8e7bd2285476b6f55bda"
+    )
+    assert inputs._RC_BINDING_SHA256 == (
+        "0ee5faac0b0b2393b4bf4c8d4d71e9db3567bc53dab73c7b3e0be7c65c60b360"
+    )
+    assert inputs._RC_MANIFEST_SHA256 == (
+        "eee8fd30220b69fe4f8ee35dab17b21a573d735908c7d78a84f7c43e6e38b9cc"
+    )
+    assert inputs._RC_MANIFEST_SIZE == 206
+    assert inputs._PYPI_URLS[_RC_BINDING.wheel_name] == (
+        "https://files.pythonhosted.org/packages/1c/7a/"
+        "44add9169bb29584756951ed8e8ff0ec1542013b1cd302436c4069ef68b6/"
+        "matryca_plumber-2.1.0rc2-py3-none-any.whl"
+    )
+    assert inputs._PYPI_URLS[_RC_BINDING.sdist_name] == (
+        "https://files.pythonhosted.org/packages/03/eb/"
+        "e533b48c292c765fcdeffb8cc4fe0712b257335fc07880c728f5c0ab0ee8/"
+        "matryca_plumber-2.1.0rc2.tar.gz"
     )
     assert set(BASELINES) == {"2.0.0", "2.1.0a4"}
     assert BASELINES["2.0.0"].commit == "987446b8337f7abd308a9efe4abb834ce1acdc1b"
@@ -142,11 +160,11 @@ def test_acquisition_materializes_exact_rc_handoff_and_only_selected_baseline(
     binding = bundle.BundleBinding(
         inputs.RC_COMMIT,
         inputs.RC_TREE,
-        "2.1.0rc1",
-        "matryca_plumber-2.1.0rc1-py3-none-any.whl",
+        "2.1.0rc2",
+        "matryca_plumber-2.1.0rc2-py3-none-any.whl",
         len(wheel),
         hashlib.sha256(wheel).hexdigest(),
-        "matryca_plumber-2.1.0rc1.tar.gz",
+        "matryca_plumber-2.1.0rc2.tar.gz",
         len(sdist),
         hashlib.sha256(sdist).hexdigest(),
         "c" * 64,
@@ -265,11 +283,11 @@ def test_acquisition_stops_on_pypi_and_github_byte_disagreement(
     binding = bundle.BundleBinding(
         inputs.RC_COMMIT,
         inputs.RC_TREE,
-        "2.1.0rc1",
-        "matryca_plumber-2.1.0rc1-py3-none-any.whl",
+        "2.1.0rc2",
+        "matryca_plumber-2.1.0rc2-py3-none-any.whl",
         len(wheel),
         hashlib.sha256(wheel).hexdigest(),
-        "matryca_plumber-2.1.0rc1.tar.gz",
+        "matryca_plumber-2.1.0rc2.tar.gz",
         len(sdist),
         hashlib.sha256(sdist).hexdigest(),
         "c" * 64,

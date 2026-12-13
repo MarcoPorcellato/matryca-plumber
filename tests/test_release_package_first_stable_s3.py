@@ -19,8 +19,8 @@ import yaml
 @pytest.mark.parametrize(
     ("target", "case", "builder", "historic"),
     [
-        ("macos-arm64", "clean-wheel", False, False),
-        ("macos-arm64", "from-alpha", False, True),
+        ("unknown-platform", "clean-wheel", False, False),
+        ("linux-x86_64", "clean-wheel", True, False),
         ("linux-x86_64", "clean-sdist", False, False),
         ("linux-x86_64", "clean-wheel", True, False),
         ("linux-x86_64", "from-stable", False, False),
@@ -49,6 +49,9 @@ def test_case_rejects_unadmitted_work(
         ("linux-x86_64", "clean-wheel", False, False, ("wheel", None)),
         ("linux-x86_64", "clean-sdist", True, False, ("sdist", None)),
         ("macos-arm64", "clean-sdist", True, False, ("sdist", None)),
+        ("macos-arm64", "clean-wheel", False, False, ("wheel", None)),
+        ("macos-arm64", "from-stable", False, True, ("wheel", "2.0.0")),
+        ("macos-arm64", "from-alpha", False, True, ("wheel", "2.1.0a4")),
         ("linux-x86_64", "from-stable", False, True, ("wheel", "2.0.0")),
         ("linux-x86_64", "from-alpha", False, True, ("wheel", "2.1.0a4")),
     ],
@@ -80,6 +83,13 @@ def test_historical_lock_projects_only_native_hashed_closure() -> None:
     assert historical_dependencies(export, "linux-x86_64") == {"example-name": "1.2"}
 
 
+def test_sdist_case_records_exact_wheel_install_operations() -> None:
+    from scripts.release_qualification.first_stable_s3 import _case_operations
+
+    operations = _case_operations(None)
+    assert operations[3:5] == ["install-locked-closure", "install-exact-wheel"]
+
+
 @pytest.mark.parametrize(
     "lines",
     [
@@ -109,6 +119,142 @@ def test_rollback_requires_exact_plumber_and_parser_record_restoration() -> None
     for different in (("e" * 64, before[1]), (before[0], "e" * 64)):
         with pytest.raises(ValueError, match="RECORD"):
             require_restored_records(before, different)
+
+
+def test_host_admission_requires_protected_rc2_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.release_qualification import first_stable_s3 as s3
+    from scripts.release_qualification.first_stable_host import PINS
+
+    runtime = tmp_path / "a" / "b" / "c" / "bin" / "python"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_bytes(b"native python fixture")
+    startup = runtime.parents[3] / "startup.json"
+    startup.write_text(
+        json.dumps(
+            {
+                "archive_sha256": PINS["linux-x86_64", "3.12.16"].sha256,
+                "implementation": "CPython",
+                "platform": "linux-x86_64",
+                "version": "3.12.16",
+                "executable_sha256": "a" * 64,
+                "cleanup": "verified",
+            }
+        ),
+        encoding="ascii",
+    )
+    monkeypatch.setattr(s3, "_hash", lambda _path: "a" * 64)
+    monkeypatch.setattr(s3.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(s3.platform, "machine", lambda: "x86_64")
+    env = {
+        "RUNNER_ENVIRONMENT": "github-hosted",
+        "GITHUB_REPOSITORY": "MarcoPorcellato/matryca-plumber",
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_REF": "refs/heads/qualification/s3-public-rc2",
+        "GITHUB_REF_PROTECTED": "true",
+        "GITHUB_WORKFLOW_SHA": "b" * 40,
+        "GITHUB_SHA": "b" * 40,
+        "SELECTED_VERIFIER": "b" * 40,
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_RUN_ID": "10",
+    }
+    monkeypatch.setattr(s3.os, "environ", env)
+
+    assert s3._admit_host("linux-x86_64", runtime)["platform"] == "linux-x86_64"
+
+    env["GITHUB_REF"] = "refs/heads/main"
+    with pytest.raises(ValueError, match="selected native hosted first attempt"):
+        s3._admit_host("linux-x86_64", runtime)
+    env["GITHUB_REF"] = "refs/heads/qualification/s3-public-rc2"
+    env["GITHUB_REF_PROTECTED"] = "false"
+    with pytest.raises(ValueError, match="selected native hosted first attempt"):
+        s3._admit_host("linux-x86_64", runtime)
+    env["GITHUB_REF_PROTECTED"] = "true"
+    env.pop("SELECTED_VERIFIER")
+    with pytest.raises(ValueError, match="selected native hosted first attempt"):
+        s3._admit_host("linux-x86_64", runtime)
+    env["SELECTED_VERIFIER"] = "c" * 40
+    with pytest.raises(ValueError, match="selected native hosted first attempt"):
+        s3._admit_host("linux-x86_64", runtime)
+
+
+@pytest.mark.parametrize("invalid_report", [False, True])
+def test_macos_report_admission_uses_four_case_order(tmp_path: Path, invalid_report: bool) -> None:
+    from scripts.release_qualification.first_stable_host import PINS
+    from scripts.release_qualification.first_stable_s3 import verify_reports
+
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    case = "clean-sdist" if invalid_report else "clean-wheel"
+    report = {
+        "schema_version": 1,
+        "producer_commit": "313b0ae42152830f211ee01738b7a4c2fdb5c704",
+        "producer_tree": "bae2271ef2c080df83b57b0bac0d9612fc586bc0",
+        "producer_tag": "v2.1.0-rc.2",
+        "producer_tag_object": "a65cb89bbf07bf2fe1792c223bb260b205477975",
+        "producer_publication_run": 49119276322,
+        "target": "macos-arm64",
+        "case": case,
+        "kind": "sdist" if case == "clean-sdist" else "wheel",
+        "verifier_commit": "a" * 40,
+        "run_id": 10,
+        "run_attempt": 1,
+        "runtime": {
+            "archive_sha256": PINS["macos-arm64", "3.12.16"].sha256,
+            "implementation": "CPython",
+            "platform": "macos-arm64",
+            "version": "3.12.16",
+            "executable_sha256": "b" * 64,
+            "cleanup": "verified",
+        },
+        "uv_sha256": "c" * 64,
+        "result": "FAIL",
+        "stage": "installer-version",
+        "failure_class": "ValueError",
+        "operations": [],
+        "stages": {},
+    }
+    (reports / f"{case}.json").write_text(json.dumps(report), encoding="ascii")
+
+    if invalid_report:
+        with pytest.raises(ValueError, match="partial run order"):
+            verify_reports(reports, "macos-arm64", "failure", "a" * 40, 10)
+    else:
+        verify_reports(reports, "macos-arm64", "failure", "a" * 40, 10)
+
+
+@pytest.mark.parametrize("selected", [None, "b" * 40])
+def test_reports_reject_missing_or_mismatched_selected_verifier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selected: str | None
+) -> None:
+    from scripts.release_qualification import first_stable_s3 as s3
+
+    env = {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "10"}
+    if selected is not None:
+        env["SELECTED_VERIFIER"] = selected
+    monkeypatch.setattr(s3.os, "environ", env)
+    called = False
+
+    def should_not_verify(*_args: object, **_kwargs: object) -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(s3, "verify_reports", should_not_verify)
+    assert (
+        s3._reports_main(
+            [
+                "--target",
+                "macos-arm64",
+                "--reports",
+                str(tmp_path / "absent"),
+                "--outcome",
+                "failure",
+            ]
+        )
+        == 1
+    )
+    assert not called
 
 
 def test_hosted_workflow_cannot_run_automatically_or_publish() -> None:
@@ -255,6 +401,10 @@ def _fetch_failure() -> dict[str, object]:
         ("success", "unsafe-link", False),
         ("success", "case-failed", False),
         ("failure", "case-failed", True),
+        ("failure", "incomplete-final-failure", False),
+        ("failure", "impossible-stage", False),
+        ("failure", "untrusted-failure-class", False),
+        ("failure", "arbitrary-fail-evidence", False),
         ("success", "missing", False),
         ("success", "incomplete-evidence", False),
         ("success", "wrong-producer", False),
@@ -281,26 +431,96 @@ def test_workflow_checks_real_report_before_upload(
     )
     reports = tmp_path / "s3-reports"
     reports.mkdir()
-    report = reports / "clean-sdist.json"
-    sha = "a" * 40
-    if mutation == "unsafe-link":
-        outside = tmp_path / "outside.json"
-        outside.write_text("{}", encoding="ascii")
-        report.symlink_to(outside)
-    elif mutation != "missing":
-        from scripts.release_qualification.first_stable_s3 import _EXPORT, _FIXTURE_SHA
-        from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(checkout),
+            "-c",
+            "user.name=S3 test",
+            "-c",
+            "user.email=s3-test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "synthetic verifier",
+        ],
+        check=True,
+    )
+    sha = subprocess.check_output(
+        ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True
+    ).strip()
+    from scripts.release_qualification.first_stable_s3 import _EXPORT, _FIXTURE_SHA
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
 
-        row = _example_sdist_report(sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA)
+    binding = json.loads(_RC_BINDING.to_json())
+    rows = {
+        case: _example_case_report(case, sha, binding, _EXPORT, _FIXTURE_SHA)
+        for case in ("clean-wheel", "clean-sdist", "from-stable", "from-alpha")
+    }
+    for case, row in rows.items():
+        if case == "from-alpha" and mutation == "missing":
+            continue
+        if case == "from-alpha" and mutation == "unsafe-link":
+            outside = tmp_path / "outside.json"
+            outside.write_text("{}", encoding="ascii")
+            (reports / f"{case}.json").symlink_to(outside)
+            continue
+        (reports / f"{case}.json").write_text(json.dumps(row), encoding="ascii")
+    row = (
+        rows["clean-sdist"]
+        if mutation
+        in {
+            "no-sdist-builder",
+            "incomplete-builder-descriptor",
+            "wrong-builder-python",
+            "sensitive-field",
+        }
+        else rows["clean-wheel"]
+        if mutation and mutation.startswith("acquisition-")
+        else rows["from-alpha"]
+    )
+    if mutation != "missing" and mutation != "unsafe-link":
+        report = reports / ("clean-sdist.json" if row is rows["clean-sdist"] else "from-alpha.json")
         if mutation == "case-failed":
             row["result"] = "FAIL"
-            row["stage"] = "locked-sdist-build"
+            row["stage"] = "rc2-dependency-check"
             row["failure_class"] = "ValueError"
-            del row["sdist_build"]
+            failed_operation = next(
+                index
+                for index, event in enumerate(row["operations"])
+                if event["name"] == row["stage"]
+            )
+            row["operations"] = row["operations"][: failed_operation + 1]
+            row["operations"][-1]["exit"] = 1
+            row["stages"].pop("rc2", None)
+            row["stages"].pop("rollback", None)
+            del row["installed_rc2"]
+            row.pop("baseline_restored", None)
+        if mutation == "incomplete-final-failure":
+            row["result"] = "FAIL"
+            row["stage"] = "final-integrity"
+            row["failure_class"] = "ValueError"
+        if mutation == "impossible-stage":
+            row["result"] = "FAIL"
+            row["stage"] = "admission"
+            row["failure_class"] = "ValueError"
+        if mutation == "untrusted-failure-class":
+            row["result"] = "FAIL"
+            row["stage"] = "final-integrity"
+            row["failure_class"] = "KeyboardInterrupt"
+        if mutation == "arbitrary-fail-evidence":
+            row["result"] = "FAIL"
+            row["stage"] = "final-integrity"
+            row["failure_class"] = "ValueError"
+            row["binding"]["source_tree"] = "d" * 40
         if mutation == "wrong-run":
             row["run_id"] = 11
         if mutation == "incomplete-evidence":
-            del row["installed_rc1"]
+            del row["installed_rc2"]
         if mutation == "wrong-producer":
             row["producer_commit"] = "c" * 40
         if mutation == "wrong-cleanup":
@@ -312,11 +532,41 @@ def test_workflow_checks_real_report_before_upload(
         if mutation == "wrong-builder-python":
             row["sdist_build"]["provisioning"]["environment"]["python_executable_sha256"] = "a" * 64
         if mutation == "sensitive-field":
-            row["stages"]["rc1"]["stderr"] = "/Users/fixture/secret"
+            row["stages"]["rc2"]["stderr"] = "/Users/fixture/secret"
         if mutation and mutation.startswith("acquisition-"):
+            for name in tuple(row):
+                if name not in {
+                    "schema_version",
+                    "producer_commit",
+                    "producer_tree",
+                    "producer_tag",
+                    "producer_tag_object",
+                    "producer_publication_run",
+                    "target",
+                    "case",
+                    "kind",
+                    "verifier_commit",
+                    "run_id",
+                    "run_attempt",
+                    "runtime",
+                    "uv_sha256",
+                    "stage",
+                    "operations",
+                    "stages",
+                }:
+                    del row[name]
             row["result"] = "FAIL"
             row["stage"] = "public-acquisition"
             row["failure_class"] = "ValueError"
+            row["operations"] = [
+                {
+                    "name": "installer-version",
+                    "exit": 0,
+                    "cleanup": "verified",
+                    "stdout_sha256": "e" * 64,
+                }
+            ]
+            row["stages"] = {}
             row["acquisition_diagnostic"] = {
                 "step": "github-fetch",
                 "asset": "binding.json",
@@ -335,15 +585,21 @@ def test_workflow_checks_real_report_before_upload(
                 row["result"] = "PASS"
                 row["stage"] = "final-integrity"
                 del row["failure_class"]
+            report = reports / "clean-wheel.json"
+            for later in ("clean-sdist", "from-stable", "from-alpha"):
+                (reports / f"{later}.json").unlink(missing_ok=True)
         report.write_text(json.dumps(row), encoding="ascii")
     completed = subprocess.run(
         ["/bin/bash", "--noprofile", "--norc", "-c", script],
+        cwd=checkout,
         env={
             "PATH": os.defpath,
             "S3_TOOLS": sys.executable,
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
             "S3_ROOT": str(tmp_path),
             "TARGET": "macos-arm64",
             "GITHUB_SHA": sha,
+            "SELECTED_VERIFIER": sha,
             "GITHUB_RUN_ID": "10",
             "CASES_OUTCOME": outcome,
         },
@@ -407,9 +663,9 @@ def _example_sdist_report(
         "schema_version": 1,
         "producer_commit": binding["source_commit"],
         "producer_tree": binding["source_tree"],
-        "producer_tag": "v2.1.0-rc.1",
-        "producer_tag_object": "959ad1ce70d956aa6085bc5d1e0acc9853621e8b",
-        "producer_publication_run": 45996481639,
+        "producer_tag": "v2.1.0-rc.2",
+        "producer_tag_object": "a65cb89bbf07bf2fe1792c223bb260b205477975",
+        "producer_publication_run": 49119276322,
         "target": "macos-arm64",
         "case": "clean-sdist",
         "kind": "sdist",
@@ -435,15 +691,15 @@ def _example_sdist_report(
                 "new-venv",
                 "install-locked-closure",
                 "install-exact-wheel",
-                "rc1-dependency-check",
-                "rc1-inventory",
-                "rc1-nested-read",
+                "rc2-dependency-check",
+                "rc2-inventory",
+                "rc2-nested-read",
             )
         ],
         "stages": {
-            "rc1": {
-                "version": "2.1.0rc1",
-                "inventory": {"matryca-plumber": "2.1.0rc1", parser: "1.11.4"},
+            "rc2": {
+                "version": "2.1.0rc2",
+                "inventory": {"matryca-plumber": "2.1.0rc2", parser: "1.11.4"},
                 "fixture_sha256": fixture,
                 "plumber_record_sha256": record,
                 "parser_record_sha256": "c" * 64,
@@ -485,10 +741,10 @@ def _example_sdist_report(
                 "provisioning_evidence_sha256": digest(provisioning),
             },
         },
-        "installed_rc1": {
+        "installed_rc2": {
             "schema_version": 1,
             "row_key": "current-macos-arm64-cpython-3.12.16-sdist",
-            "candidate_tag": "v2.1.0-rc.1",
+            "candidate_tag": "v2.1.0-rc.2",
             "source_commit": binding["source_commit"],
             "source_tree": binding["source_tree"],
             "original_artifact": {
@@ -500,7 +756,7 @@ def _example_sdist_report(
                 "kind": "sdist",
                 "operating_system": "darwin",
                 "architecture": "arm64",
-                "version": "2.1.0rc1",
+                "version": "2.1.0rc2",
                 "python_version": "3.12.16",
                 "location_class": "isolated-venv-site-packages",
                 "dependencies": packages,
@@ -513,6 +769,52 @@ def _example_sdist_report(
             },
         },
     }
+
+
+def _example_case_report(
+    case: str, sha: str, binding: dict[str, Any], export: str, fixture: str
+) -> dict[str, Any]:
+    """Build one valid macOS PASS row for each workflow case."""
+    from scripts.release_qualification.first_stable_s3 import _case_operations
+    from scripts.release_qualification.first_stable_s3_inputs import BASELINES
+
+    row = _example_sdist_report(sha, binding, export, fixture)
+    row.update(case=case, kind="sdist" if case == "clean-sdist" else "wheel")
+    if case != "clean-sdist":
+        row.pop("sdist_build")
+        receipt = row["installed_rc2"]
+        receipt["row_key"] = f"current-macos-arm64-cpython-3.12.16-{row['kind']}"
+        receipt["original_artifact"] = {
+            "name": binding["wheel_name"],
+            "size": binding["wheel_size"],
+            "sha256": binding["wheel_sha256"],
+        }
+        receipt["installed"]["kind"] = "wheel"
+    baseline = {"from-stable": "2.0.0", "from-alpha": "2.1.0a4"}.get(case)
+    if baseline is not None:
+        pin = BASELINES[baseline]
+        parser = "1.7.1" if baseline == "2.0.0" else "1.9.0"
+        stage = {
+            "version": baseline,
+            "inventory": {"matryca-plumber": baseline, "logseq-matryca-parser": parser},
+            "fixture_sha256": fixture,
+            "plumber_record_sha256": "d" * 64,
+            "parser_record_sha256": "e" * 64,
+        }
+        row["stages"].update(baseline=stage, rollback=deepcopy(stage))
+        row["baseline"] = {
+            "source_commit": pin.commit,
+            "source_tree": pin.tree,
+            "wheel_name": pin.wheel_name,
+            "wheel_sha256": pin.wheel_sha256,
+            "export_sha256": "f" * 64,
+        }
+        row["baseline_restored"] = True
+    row["operations"] = [
+        {"name": name, "exit": 0, "cleanup": "verified", "stdout_sha256": None}
+        for name in _case_operations(baseline)
+    ]
+    return row
 
 
 @pytest.mark.parametrize("mutation", [None, "missing", "record", "inventory"])
@@ -546,7 +848,7 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
     row["runtime"].update(
         platform="linux-x86_64", archive_sha256=PINS["linux-x86_64", "3.12.16"].sha256
     )
-    receipt = row["installed_rc1"]
+    receipt = row["installed_rc2"]
     receipt["row_key"] = "current-linux-x86_64-cpython-3.12.16-wheel"
     receipt["original_artifact"] = {
         "name": binding["wheel_name"],
@@ -574,9 +876,9 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
             "baseline-inventory",
             "baseline-nested-read",
             "upgrade-sync",
-            "rc1-dependency-check",
-            "rc1-inventory",
-            "rc1-nested-read",
+            "rc2-dependency-check",
+            "rc2-inventory",
+            "rc2-nested-read",
             "rollback-sync",
             "rollback-dependency-check",
             "rollback-inventory",

@@ -1,10 +1,10 @@
-name: S3 public RC1 installations
+name: S3 public RC2 installations
 
 on:
   workflow_dispatch:
     inputs:
       verifier_sha:
-        description: Full main commit containing this workflow
+        description: Full protected qualification branch commit containing this workflow
         required: true
         type: string
 
@@ -20,7 +20,7 @@ env:
 
 jobs:
   linux:
-    name: Public RC1 Linux installations
+    name: Public RC2 Linux installations
     if: ${{ github.repository == 'MarcoPorcellato/matryca-plumber' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           [[ "$SELECTED_VERIFIER" =~ ^[0-9a-f]{40}$ ]]
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
-          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REF" = refs/heads/qualification/s3-public-rc2
           test "$GITHUB_REF_PROTECTED" = true
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$GITHUB_SHA" = "$SELECTED_VERIFIER"
@@ -54,21 +54,19 @@ jobs:
           esac
           # A disposable hosted runner, not the maintainer's workstation.
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -ge 8388608
-      - name: Check out immutable RC1 producer
+      - name: Check out immutable RC2 producer
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 4080f69ffc7d69edda27886530ce2932a6ee3fed
+          ref: 313b0ae42152830f211ee01738b7a4c2fdb5c704
           path: s3-producer
           persist-credentials: false
       - name: Check out stable baseline source
-        if: ${{ runner.os == 'Linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 987446b8337f7abd308a9efe4abb834ce1acdc1b
           path: s3-stable-source
           persist-credentials: false
       - name: Check out alpha baseline source
-        if: ${{ runner.os == 'Linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 1d884ddcbdb37ecdd0d4ad3ccb3e9a6d406e1bdd
@@ -78,17 +76,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git -C s3-producer rev-parse HEAD)" = 4080f69ffc7d69edda27886530ce2932a6ee3fed
-          test "$(git -C s3-producer rev-parse 'HEAD^{tree}')" = d9d2ed439e8be446ff4ec1604807f788935060c4
+          test "$(git -C s3-producer rev-parse HEAD)" = 313b0ae42152830f211ee01738b7a4c2fdb5c704
+          test "$(git -C s3-producer rev-parse 'HEAD^{tree}')" = bae2271ef2c080df83b57b0bac0d9612fc586bc0
           test -z "$(git -C s3-producer status --porcelain --untracked-files=all)"
-          if [ "$TARGET" = linux-x86_64 ]; then
             test "$(git -C s3-stable-source rev-parse HEAD)" = 987446b8337f7abd308a9efe4abb834ce1acdc1b
             test "$(git -C s3-stable-source rev-parse 'HEAD^{tree}')" = d164f054f84e7d6eb33a60efbaa6181403edf312
             test -z "$(git -C s3-stable-source status --porcelain --untracked-files=all)"
             test "$(git -C s3-alpha-source rev-parse HEAD)" = 1d884ddcbdb37ecdd0d4ad3ccb3e9a6d406e1bdd
             test "$(git -C s3-alpha-source rev-parse 'HEAD^{tree}')" = 22bced0e8eef57595acdfed12933e53905f22a95
             test -z "$(git -C s3-alpha-source status --porcelain --untracked-files=all)"
-          fi
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.12"
@@ -120,11 +116,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SELECTED_VERIFIER"
           git diff --exit-code
           git diff --cached --exit-code
-          cases=(clean-sdist)
-          if [ "$TARGET" = linux-x86_64 ]; then
-            cases=(clean-wheel clean-sdist from-stable from-alpha)
-          fi
+          cases=(clean-wheel clean-sdist from-stable from-alpha)
           for case in "${cases[@]}"; do
+            test "$(git rev-parse HEAD)" = "$SELECTED_VERIFIER"
+            git diff --exit-code
+            git diff --cached --exit-code
             extra=()
             case "$case" in
               clean-sdist) extra=(--builder "$S3_BUILDER") ;;
@@ -143,22 +139,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SELECTED_VERIFIER"
+          git diff --exit-code
+          git diff --cached --exit-code
           "$S3_TOOLS" -B -m scripts.release_qualification.first_stable_s3 verify-reports --target "$TARGET" --reports "$S3_ROOT/s3-reports" --outcome "$CASES_OUTCOME"
       - name: Preserve sanitized case reports
         if: ${{ always() && steps.reports.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: s3-public-rc1-${{ env.TARGET }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/s3-reports/clean-wheel.json
-            ${{ runner.temp }}/s3-reports/clean-sdist.json
-            ${{ runner.temp }}/s3-reports/from-stable.json
-            ${{ runner.temp }}/s3-reports/from-alpha.json
+          name: s3-public-rc2-${{ env.TARGET }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/s3-reports/*.json
           if-no-files-found: error
           retention-days: 14
 
   macos:
-    name: Public RC1 macOS sdist installation
+    name: Public RC2 macOS installations
     if: ${{ github.repository == 'MarcoPorcellato/matryca-plumber' }}
     runs-on: macos-15
     timeout-minutes: 90

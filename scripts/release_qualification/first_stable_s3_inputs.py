@@ -1,6 +1,6 @@
-"""Admit only the retained public RC1 and exact historical baseline wheels.
+"""Admit only the retained public RC2 and exact historical baseline wheels.
 
-The RC1 public bytes were already attested and independently admitted. This
+The RC2 public bytes were already attested and independently admitted. This
 module rechecks their fixed byte identities; it does not claim a new
 attestation ceremony or execute downloaded package content.
 """
@@ -31,12 +31,12 @@ from scripts.release_qualification.alpha1_public import (
 )
 from scripts.release_qualification.bundle import BundleBinding, _git_value, verify_handoff
 
-TAG = "v2.1.0-rc.1"
-RC_TAG_OBJECT = "959ad1ce70d956aa6085bc5d1e0acc9853621e8b"
-RC_PUBLISHER_RUN = 45996481639
-RC_COMMIT = "4080f69ffc7d69edda27886530ce2932a6ee3fed"
-RC_TREE = "d9d2ed439e8be446ff4ec1604807f788935060c4"
-_RC_VERSION = "2.1.0rc1"
+TAG = "v2.1.0-rc.2"
+RC_TAG_OBJECT = "a65cb89bbf07bf2fe1792c223bb260b205477975"
+RC_PUBLISHER_RUN = 49119276322
+RC_COMMIT = "313b0ae42152830f211ee01738b7a4c2fdb5c704"
+RC_TREE = "bae2271ef2c080df83b57b0bac0d9612fc586bc0"
+_RC_VERSION = "2.1.0rc2"
 _REPO_URL = "https://github.com/MarcoPorcellato/matryca-plumber"
 _GH_RELEASE_URL = f"{_REPO_URL}/releases/download/{TAG}"
 _POLICY = "og-alpha3"
@@ -91,19 +91,19 @@ _RC_BINDING = BundleBinding(
     source_commit=RC_COMMIT,
     source_tree=RC_TREE,
     version=_RC_VERSION,
-    wheel_name="matryca_plumber-2.1.0rc1-py3-none-any.whl",
-    wheel_size=768_440,
-    wheel_sha256="e7fc25eca467bdc67da5b35540d2779618c8c022b2b56578934cde399d1b8a88",
-    sdist_name="matryca_plumber-2.1.0rc1.tar.gz",
-    sdist_size=1_115_739,
-    sdist_sha256="2b728f46f1eb9ebaff6716053aa92675c6fa47dc90e4d6de22a6a5ace0de7867",
-    wheel_inventory_sha256="f246107868f554855429eccf0a47a9faec2001db20a81ce2e7ec0c49e41a7944",
-    sdist_inventory_sha256="a1e629fa7e4ad63de5d2e165303369f5ff24fe62b4b7c552c8cf4d8dac90b22e",
+    wheel_name="matryca_plumber-2.1.0rc2-py3-none-any.whl",
+    wheel_size=779_248,
+    wheel_sha256="fda9e7a88090165fcf967a156f6060d3eab9d8d7b773987e71f2e9355d8461ec",
+    sdist_name="matryca_plumber-2.1.0rc2.tar.gz",
+    sdist_size=1_153_437,
+    sdist_sha256="0f5092a8c3ca37800e318b10747fbafe4d4d3b15da8b8e7bd2285476b6f55bda",
+    wheel_inventory_sha256="726def610a3d90c522316d92c296252a3798976385b92d2fa2ea49571ec5161d",
+    sdist_inventory_sha256="d135d4f70d07b6643f03a8dbd843d252ef7e6ecef9848210e34147a4067f6e6a",
 )
-_RC_BINDING_SHA256 = "65473d955944d94128aa812fef3ad2ed7264b35762fbc4749da9fba5af35e031"
+_RC_BINDING_SHA256 = "0ee5faac0b0b2393b4bf4c8d4d71e9db3567bc53dab73c7b3e0be7c65c60b360"
 _RC_BINDING_SIZE = 631
 _RC_MANIFEST_SIZE = 206
-_RC_MANIFEST_SHA256 = "dfffbb87b4696a47130b48b65a83f4bd1c05d1ef327d21b47144576f81e979a1"
+_RC_MANIFEST_SHA256 = "eee8fd30220b69fe4f8ee35dab17b21a573d735908c7d78a84f7c43e6e38b9cc"
 
 _RC_URLS: Mapping[str, str] = MappingProxyType(
     {
@@ -116,14 +116,14 @@ _RC_URLS: Mapping[str, str] = MappingProxyType(
 _PYPI_URLS: Mapping[str, str] = MappingProxyType(
     {
         _RC_BINDING.wheel_name: (
-            "https://files.pythonhosted.org/packages/cc/1c/"
-            "277ce07fe32c5b53273428f76db00c6d07cd6b3533a59bf930e29c891675/"
-            "matryca_plumber-2.1.0rc1-py3-none-any.whl"
+            "https://files.pythonhosted.org/packages/1c/7a/"
+            "44add9169bb29584756951ed8e8ff0ec1542013b1cd302436c4069ef68b6/"
+            "matryca_plumber-2.1.0rc2-py3-none-any.whl"
         ),
         _RC_BINDING.sdist_name: (
-            "https://files.pythonhosted.org/packages/42/88/"
-            "7a6dc59989da5b9dada66c2c09dc9b450a0c94a078bed8019211d2c0f65e/"
-            "matryca_plumber-2.1.0rc1.tar.gz"
+            "https://files.pythonhosted.org/packages/03/eb/"
+            "e533b48c292c765fcdeffb8cc4fe0712b257335fc07880c728f5c0ab0ee8/"
+            "matryca_plumber-2.1.0rc2.tar.gz"
         ),
     }
 )
@@ -264,7 +264,7 @@ def _fresh_root(root: Path) -> Path:
 def acquire_public(
     root: Path, baseline: str | None, *, checkpoint: AcquisitionCheckpoint | None = None
 ) -> BundleBinding:
-    """Acquire admitted RC1 bytes and, optionally, one exact public baseline wheel.
+    """Acquire admitted RC2 bytes and, optionally, one exact public baseline wheel.
 
     GitHub and PyPI originals are independently fetched through the bounded,
     host-pinned acquisition owner. Each copy is checked against its retained
@@ -279,7 +279,7 @@ def acquire_public(
     _require(
         (_RC_BINDING.source_commit, _RC_BINDING.source_tree, _RC_BINDING.version)
         == (RC_COMMIT, RC_TREE, _RC_VERSION),
-        "Retained RC1 binding constants are inconsistent.",
+        "Retained RC2 binding constants are inconsistent.",
     )
     root = _fresh_root(root)
     root.mkdir(mode=0o700)
@@ -323,10 +323,10 @@ def acquire_public(
     try:
         observed = BundleBinding.from_json(binding_path.read_text(encoding="ascii"), policy=_POLICY)
     except (OSError, UnicodeError, ValueError) as error:
-        raise ValueError("Retained RC1 binding is invalid.") from error
+        raise ValueError("Retained RC2 binding is invalid.") from error
     _require(
         observed == _RC_BINDING,
-        "Retained RC1 binding differs from admitted publication metadata.",
+        "Retained RC2 binding differs from admitted publication metadata.",
     )
 
     trace.mark("prepare")
