@@ -17,7 +17,7 @@
     "native_sha256": "6d138edc0b82853752d22f1f118b5a13d5b6517ef12677c00360e4a98de35ff0",
     "package_prefix": "--require-hashes\n"
   },
-  "lock_sha256": "6e28f42d2232a19c35dff9cb9378d949944d763147010b2fdb95e8f1e6e3579a",
+  "lock_sha256": "4b7d16f3f0763c325a4722dc33c7c65fc4927ebbd8b265b0dd6911813391e99e",
   "lock_source": "uv.lock",
   "matrix": [
     {
@@ -52,7 +52,7 @@
   "profile_id": "og-v1-parser-1.9.0",
   "project": {
     "name": "matryca-plumber",
-    "version": "2.1.0"
+    "version": "2.1.0rc2"
   },
   "qualification": "unqualified",
   "requirements": {

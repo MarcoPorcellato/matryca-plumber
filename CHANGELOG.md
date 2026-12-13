@@ -1,6 +1,11 @@
 ## [Unreleased]
 
-## [2.1.0]
+## [2.1.0-rc.2] - 2026-12-13
+
+Second release candidate for the ordinary Linux x86_64 and macOS arm64
+qualification lane. It carries the changes below, recorded against RC1, and
+records no publication or stable compatibility claim. RC1 evidence does not
+apply to these bytes.
 
 Target scope: ordinary Logseq OG/Markdown CLI, MCP and Shadow operation on
 Linux x86_64 and macOS arm64. Windows installed-package qualification and the
