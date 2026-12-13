@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, cast
 
+from ..graph.decode_exclusions import NonUtf8PageError, non_utf8_refusal_result
 from ..graph.flashcards import append_logseq_flashcards_under_block
 from ..graph.reparent_blocks import refactor_logseq_blocks as run_reparent_logseq_blocks
 from ..graph.split_large_blocks import refactor_large_blocks as run_refactor_large_blocks
@@ -53,7 +54,10 @@ async def handle_refactor_split_large(
             dry_run=dry_run,
         ).as_dict()
 
-    split_out = await asyncio.to_thread(_split)
+    try:
+        split_out = await asyncio.to_thread(_split)
+    except NonUtf8PageError as exc:
+        return non_utf8_refusal_result(exc.exclusion.path, exc, dry_run=dry_run)
     split_out["git_snapshot"] = git_snap
     if refactor_notes:
         split_out["warnings"] = refactor_notes
@@ -102,7 +106,10 @@ async def handle_refactor_reparent(
             dry_run=dry_run,
         ).as_dict()
 
-    reparent_out = await asyncio.to_thread(_reparent)
+    try:
+        reparent_out = await asyncio.to_thread(_reparent)
+    except NonUtf8PageError as exc:
+        return non_utf8_refusal_result(exc.exclusion.path, exc, dry_run=dry_run)
     reparent_out["git_snapshot"] = reparent_git
     if refactor_notes:
         reparent_out["warnings"] = refactor_notes
@@ -139,7 +146,10 @@ async def handle_refactor_generate_flashcards(
             dry_run=dry_run,
         ).as_dict()
 
-    flash_out = await asyncio.to_thread(_flash)
+    try:
+        flash_out = await asyncio.to_thread(_flash)
+    except NonUtf8PageError as exc:
+        return non_utf8_refusal_result(exc.exclusion.path, exc, dry_run=dry_run)
     if refactor_notes:
         flash_out["warnings"] = refactor_notes
     return flash_out

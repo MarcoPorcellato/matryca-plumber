@@ -86,6 +86,23 @@ def non_utf8_page_error(path: str | Path, exc: UnicodeDecodeError) -> NonUtf8Pag
     return NonUtf8PageError(path, decode_exclusion_from_error(str(path), exc))
 
 
+def non_utf8_refusal_result(rel: str, exc: NonUtf8PageError, *, dry_run: bool) -> dict[str, object]:
+    """Clear, content-free MCP result for a mutation refused because a page is not valid UTF-8.
+
+    The refusal happens before any side effect: no page write, no ``.bak``, no derived page.
+    """
+    return {
+        "ok": False,
+        "code": "non_utf8_page",
+        "hint": (
+            f"`{rel}` is not valid UTF-8 ({exc.exclusion.detail}). Nothing was written and no "
+            "backup was touched. Re-save the page as UTF-8 and retry."
+        ),
+        "dry_run": dry_run,
+        "relative_path": rel,
+    }
+
+
 def format_partial_coverage_note(exclusions: Iterable[DecodeExclusion], *, subject: str) -> str:
     """One-line, content-free warning that ``subject`` was computed without some pages."""
     paths = sorted(item.path for item in exclusions)
@@ -107,4 +124,5 @@ __all__ = [
     "format_decode_detail",
     "format_partial_coverage_note",
     "non_utf8_page_error",
+    "non_utf8_refusal_result",
 ]

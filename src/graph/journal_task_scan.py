@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from .decode_exclusions import NonUtf8PageError, format_decode_detail
-from .markdown_blocks import assert_existing_page_is_utf8, atomic_write_bytes
+from .decode_exclusions import NonUtf8PageError, format_decode_detail, non_utf8_refusal_result
+from .markdown_blocks import atomic_write_bytes, backup_existing_page
 from .page_write_lock import page_rmw_lock
 from .path_sandbox import read_graph_file_text, read_graph_page_text_for_write
 
@@ -259,16 +258,7 @@ def _find_top_level_activity_line(lines: list[str]) -> int | None:
 
 def _non_utf8_refusal(rel: str, exc: NonUtf8PageError, *, dry_run: bool) -> dict[str, object]:
     """Clear, content-free refusal for a journal that is not valid UTF-8 (no side effects)."""
-    return {
-        "ok": False,
-        "code": "non_utf8_page",
-        "hint": (
-            f"`{rel}` is not valid UTF-8 ({exc.exclusion.detail}). Nothing was written and no "
-            "backup was touched. Re-save the page as UTF-8 and retry."
-        ),
-        "dry_run": dry_run,
-        "relative_path": rel,
-    }
+    return non_utf8_refusal_result(rel, exc, dry_run=dry_run)
 
 
 def upsert_matryca_activity_block(
@@ -334,9 +324,8 @@ def upsert_matryca_activity_block(
         try:
             # Re-check the bytes on disk before touching the backup (TOCTOU): a rejected
             # write must neither overwrite an existing ``.bak`` nor replace the page.
-            assert_existing_page_is_utf8(path)
             if path.is_file():
-                shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+                backup_existing_page(path)
             atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=root)
         except NonUtf8PageError as exc:
             return _non_utf8_refusal(rel, exc, dry_run=dry_run)
@@ -407,9 +396,8 @@ def append_journal_markdown_section(
         try:
             # Re-check the bytes on disk before touching the backup (TOCTOU): a rejected
             # write must neither overwrite an existing ``.bak`` nor replace the page.
-            assert_existing_page_is_utf8(path)
             if path.is_file():
-                shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+                backup_existing_page(path)
             atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=root)
         except NonUtf8PageError as exc:
             return _non_utf8_refusal(rel, exc, dry_run=dry_run)

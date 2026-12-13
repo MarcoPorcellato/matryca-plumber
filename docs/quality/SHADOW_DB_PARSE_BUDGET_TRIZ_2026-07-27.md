@@ -330,7 +330,10 @@ page; availability demands that the page not be required.
   AST nodes and aliases) as soon as it stops being readable, so stale data is never
   presented as current; recovery needs only the next refresh once the page is valid.
 - **Preliminary protection (9).** An existing page that cannot be read still blocks
-  creation of a page with the same title.
+  creation of a page with the same title, and its title outranks an alias that another
+  page holds, so a link is never routed to the wrong page. A successful alias match also
+  carries the number of excluded pages, and link routing does not follow an alias while
+  any page is excluded, because an unreadable page may hold the same alias.
 
 *Left as a trade, not a remedy.* Counts and scans that decode with replacement
 characters elsewhere in the code base, and write paths that read leniently, are not
@@ -366,10 +369,15 @@ keep the bytes safe.
   time so that it becomes pending again without any manual reset.
 - **Universality / Redundancy (6, 25).** The write guard does not depend on a flag; the
   strict reads are the first line and the guard is the net behind them, so a future write
-  site cannot reintroduce the loss.
+  site cannot reintroduce the loss. Every page backup goes through one helper that checks
+  the bytes on disk, copies to a temporary file, verifies the copy and only then replaces
+  the `.bak`, so the same guarantee holds for the backup, including when the page changes
+  encoding between the read and the copy.
 
 *Left as a trade.* Backups remain one copy that a later successful change replaces; the
-fix adds no backup scheme. A refused change never touches an existing `.bak`. UTF-16
+fix adds no backup scheme. A refused change never touches an existing `.bak`; the only
+window left is the microseconds between the guard's read and the final rename, which cannot
+be closed without locks shared with the editor. UTF-16
 without a byte-order mark and only ASCII text is valid UTF-8 and is not detected.
 
 **What quarantine does *not* do.** It does not make a pathological page parse faster. The

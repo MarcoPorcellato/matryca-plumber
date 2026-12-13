@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .decode_exclusions import NonUtf8PageError
 from .global_fence_scanner import compute_page_protected_line_indices
 from .markdown_blocks import (
-    assert_existing_page_is_utf8,
     atomic_write_bytes,
+    backup_existing_page,
     iter_graph_markdown_files,
 )
 from .mldoc_properties import double_quoted_spans_in_value, parse_logseq_property_line
@@ -279,9 +278,9 @@ def _tag_unify_process_file(
             preview_count += 1
         if not dry_run:
             try:
-                # Re-check the bytes on disk before touching the backup (TOCTOU): a rejected
+                # Strict check on the bytes on disk, then the backup (TOCTOU): a rejected
                 # rewrite must not overwrite an existing ``.bak``.
-                assert_existing_page_is_utf8(path)
+                backup_existing_page(path)
             except NonUtf8PageError as exc:
                 return (
                     TagUnifyFileResult(
@@ -292,8 +291,6 @@ def _tag_unify_process_file(
                     0,
                     preview_count,
                 )
-            bak = path.with_suffix(path.suffix + ".bak")
-            shutil.copy2(path, bak)
             atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=root)
         return (
             TagUnifyFileResult(relative_path=rel, replacements=n, preview=preview),

@@ -6,15 +6,16 @@ Inspired by cyanheads ``obsidian_replace_in_note``: capture groups, dry-run, typ
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..utils.regex_policy import validate_regex_pattern
 from .alias_index import normalize_concept_key
+from .decode_exclusions import non_utf8_page_error
 from .global_fence_scanner import compute_page_protected_line_indices
 from .markdown_blocks import (
     atomic_write_bytes_if_unchanged,
+    backup_existing_page,
     block_bullet_index,
     block_subtree_end,
     canonical_line_suffix,
@@ -29,6 +30,14 @@ from .markdown_blocks import (
 from .mldoc_properties import is_logseq_block_property_line, split_logseq_property_list_values
 from .page_properties import inject_page_property
 from .page_write_lock import page_rmw_lock
+
+
+def _decode_page_strict(raw: bytes, path: Path) -> str:
+    """Strict UTF-8 decode of the page bytes; typed, content-free refusal otherwise."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise non_utf8_page_error(path.name, exc) from exc
 
 
 def _property_line_indices(lines: list[str], start: int, end: int) -> list[int]:
@@ -412,7 +421,7 @@ def edit_block_property_lines(
                     lines_changed=0,
                 )
 
-        text = raw.decode("utf-8")
+        text = _decode_page_strict(raw, path)
         lines = text.splitlines(keepends=True)
         if not lines:
             lines = [""]
@@ -467,8 +476,7 @@ def edit_block_property_lines(
                 lines_changed=lines_changed,
             )
 
-        bak = path.with_suffix(path.suffix + ".bak")
-        shutil.copy2(path, bak)
+        bak = backup_existing_page(path)
         write_mtime = baseline_mtime if baseline_mtime is not None else read_file_mtime_ns(path)
         if write_mtime is None or not atomic_write_bytes_if_unchanged(
             path,
@@ -596,7 +604,7 @@ def append_page_alias_line(
     previous_size = len(raw)
     if baseline_mtime is None:
         baseline_mtime = occ_snapshot(path)
-    text = raw.decode("utf-8")
+    text = _decode_page_strict(raw, path)
     lines = text.splitlines(keepends=True)
     if not lines:
         lines = [""]
@@ -702,8 +710,7 @@ def append_page_alias_line(
                     previous_size_bytes=previous_size,
                     current_size_bytes=previous_size,
                 )
-            bak = path.with_suffix(path.suffix + ".bak")
-            shutil.copy2(path, bak)
+            bak = backup_existing_page(path)
             write_mtime = baseline_mtime if baseline_mtime is not None else read_file_mtime_ns(path)
             if write_mtime is None or not atomic_write_bytes_if_unchanged(
                 path,
@@ -750,7 +757,6 @@ def append_page_alias_line(
             current_size_bytes=len(new_bytes),
         )
 
-    bak = path.with_suffix(path.suffix + ".bak")
     with page_rmw_lock(path):
         if baseline_mtime is not None and file_mtime_drifted(path, baseline_mtime):
             return PageAliasAppendResult(
@@ -764,7 +770,7 @@ def append_page_alias_line(
                 previous_size_bytes=previous_size,
                 current_size_bytes=previous_size,
             )
-        shutil.copy2(path, bak)
+        bak = backup_existing_page(path)
         write_mtime = baseline_mtime if baseline_mtime is not None else read_file_mtime_ns(path)
         if write_mtime is None or not atomic_write_bytes_if_unchanged(
             path,

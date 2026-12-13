@@ -171,6 +171,16 @@ class AliasIndex:
                 safe_to_create_new_page=False,
             )
 
+        excluded_count = len(self.excluded_pages)
+        if excluded_count:
+            # Every answer states that it was computed without the excluded pages.
+            collisions.append(
+                format_partial_coverage_note(
+                    self.excluded_pages.values(), subject="the alias index"
+                )
+                + " Alias uniqueness cannot be verified for them."
+            )
+
         # Title match (page stem / journal stem as indexed)
         for title, rel in self.page_to_relpath.items():
             if normalize_concept_key(title) == norm:
@@ -185,6 +195,29 @@ class AliasIndex:
                     existing_aliases=aliases,
                     collisions=collisions,
                     safe_to_create_new_page=False,
+                    excluded_non_utf8_pages=excluded_count,
+                )
+
+        # A page whose title is the candidate exists but is unreadable: it wins over an alias
+        # held by another page (the title always outranks an alias), and nothing is resolved
+        # silently to that other page. Writers treat an unresolved candidate as "do not redirect".
+        for title, exclusion in self.excluded_pages.items():
+            if normalize_concept_key(title) == norm:
+                return ResolvedEntity(
+                    candidate=candidate,
+                    normalized=norm,
+                    matched=False,
+                    canonical_page_title=None,
+                    page_relative_path=None,
+                    matched_via="none",
+                    existing_aliases=[],
+                    collisions=[
+                        f"page exists at {exclusion.path} but is not valid UTF-8 and is "
+                        "excluded from the alias index",
+                        *collisions,
+                    ],
+                    safe_to_create_new_page=False,
+                    excluded_non_utf8_pages=excluded_count,
                 )
 
         page = self.alias_to_page.get(norm)
@@ -200,35 +233,9 @@ class AliasIndex:
                 existing_aliases=aliases,
                 collisions=collisions,
                 safe_to_create_new_page=False,
+                excluded_non_utf8_pages=excluded_count,
             )
 
-        excluded_count = len(self.excluded_pages)
-        for title, exclusion in self.excluded_pages.items():
-            if normalize_concept_key(title) == norm:
-                # The page exists but cannot be read: it is not free to create, and its
-                # aliases are unknown.
-                return ResolvedEntity(
-                    candidate=candidate,
-                    normalized=norm,
-                    matched=False,
-                    canonical_page_title=None,
-                    page_relative_path=None,
-                    matched_via="none",
-                    existing_aliases=[],
-                    collisions=[
-                        f"page exists at {exclusion.path} but is not valid UTF-8 and is "
-                        "excluded from the alias index"
-                    ],
-                    safe_to_create_new_page=False,
-                    excluded_non_utf8_pages=excluded_count,
-                )
-        if excluded_count:
-            collisions.append(
-                format_partial_coverage_note(
-                    self.excluded_pages.values(), subject="the alias index"
-                )
-                + " Alias uniqueness cannot be verified for them."
-            )
         return ResolvedEntity(
             candidate=candidate,
             normalized=norm,
@@ -495,9 +502,18 @@ def format_alias_index_for_prompt(
 
 
 def resolve_canonical_page_title(idx: AliasIndex, candidate: str) -> str:
-    """Map a wikilink target to its canonical page title when known."""
+    """Map a wikilink target to its canonical page title when known.
+
+    Writers (backlink back-propagation, semantic routing) use this to pick the page that will
+    receive a link. An alias redirect is only trusted with full coverage: when pages were left
+    out of the index because they are not valid UTF-8, one of them may hold the same alias or
+    own the title, so the candidate is kept as written instead of being redirected. A
+    candidate that names an excluded page is never redirected to another page.
+    """
     resolved = idx.resolve(candidate)
     if resolved.matched and resolved.canonical_page_title:
+        if resolved.matched_via == "alias" and resolved.excluded_non_utf8_pages:
+            return candidate.strip()
         return resolved.canonical_page_title
     return candidate.strip()
 
