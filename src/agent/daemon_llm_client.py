@@ -140,6 +140,7 @@ class InstructorLLMClient(_BaseInstructorLLMClient):
             kv_prefix_hash = session.prefix_sha256
         started = time.perf_counter()
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        success_turn_logged = False
         routing_enabled = enable_semantic_routing and config.semantic_routing
         from ..utils.agent_debug_log import agent_debug_log
 
@@ -195,6 +196,7 @@ class InstructorLLMClient(_BaseInstructorLLMClient):
             operation: OperationType = (
                 "Semantic Linting" if result.semantic_corrections else "Concept Indexing"
             )
+            success_turn_logged = True
             self.token_logger.log_turn(
                 target_file=page_title,
                 operation=operation,
@@ -232,18 +234,19 @@ class InstructorLLMClient(_BaseInstructorLLMClient):
                 },
             )
             latency = time.perf_counter() - started
-            self.token_logger.log_turn(
-                target_file=page_title,
-                operation="Concept Indexing",
-                prompt_tokens=usage["prompt_tokens"],
-                completion_tokens=usage["completion_tokens"],
-                prompt=prompt,
-                response="",
-                latency_seconds=latency,
-                model=self.model,
-                ok=False,
-                error=str(exc),
-            )
+            if not success_turn_logged:
+                self.token_logger.log_turn(
+                    target_file=page_title,
+                    operation="Concept Indexing",
+                    prompt_tokens=usage["prompt_tokens"],
+                    completion_tokens=usage["completion_tokens"],
+                    prompt=prompt,
+                    response="",
+                    latency_seconds=latency,
+                    model=self.model,
+                    ok=False,
+                    error=str(exc),
+                )
             raise
 
 

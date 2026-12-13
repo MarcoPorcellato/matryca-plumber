@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..daemon.config_layer import inject_identity_into_system_prompt
 from ..graph.insights.prompts import InsightsPromptBuilder
+from ..graph.safety.write_policy import GraphReadOnlyError
 from ..utils.agent_debug_log import agent_debug_log, completion_usage_tokens
 from ..utils.json_repair import (
     collapse_all_degenerate_llm_runs,
@@ -553,6 +554,10 @@ class AdaptiveStructuredOutputEngine:
                 )
                 client._apply_thermal_after_completion(thermal_profile)
                 return finalized
+            except GraphReadOnlyError:
+                # Journal policy refusal after a successful completion: never retry
+                # (that would re-call the model and count its tokens again).
+                raise
             except ValidationError as exc:
                 last_error = str(exc)
                 agent_debug_log(
@@ -604,6 +609,8 @@ class AdaptiveStructuredOutputEngine:
                     )
                     client._apply_thermal_after_completion(thermal_profile)
                     return finalized
+                except GraphReadOnlyError:
+                    raise
                 except (ValidationError, Exception) as inner_exc:  # noqa: BLE001
                     last_error = str(inner_exc)
                     working_messages = append_correction_turn(

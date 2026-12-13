@@ -12,7 +12,8 @@
 
 - **Operations journal** — a failing operations journal no longer turns a
   successful LLM operation into an error, loses its result or counts its tokens
-  twice. Graph write-policy errors still stop the operation.
+  twice, even when stderr is closed or broken. Graph write-policy errors still
+  stop the operation, unmasked and without a second model call or token count.
 
 ## [2.1.0]
 
