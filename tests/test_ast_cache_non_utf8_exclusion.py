@@ -10,16 +10,21 @@ All graphs are synthetic.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from logseq_matryca_parser.graph import LogseqGraph
 from loguru import logger
+from src.daemon.config_layer import clear_identity_config_stores
+from src.daemon.post_write_hooks import clear_post_write_hooks
 from src.graph import ast_cache as ast_cache_module
 from src.graph.ast_cache import GraphAstCache, GraphAstParseError, clear_graph_ast_cache
 from src.graph.block_ref_lint import lint_block_refs_in_graph
 from src.graph.bounded_ast_graph import BoundedGraphPageResult, BoundedGraphParseFailure
 from src.graph.dashboard import build_dashboard_markdown, collect_dashboard_stats
+from src.shadow.bootstrap import reset_shadow_bootstrap_checked_for_tests
+from src.shadow.runtime_state import reset_shadow_runtime_state_for_tests
 from src.utils.runtime_bootstrap import prepare_matryca_runtime
 
 INVALID_BYTES = b"- caf\xe9 \xff\xfe secretmarker\n"
@@ -28,7 +33,16 @@ SECRET = "secretmarker"
 
 
 @pytest.fixture(autouse=True)
-def _fresh_caches() -> None:
+def _fresh_caches() -> Iterator[None]:
+    """Fresh AST caches, and no runtime state (write hooks, Shadow flags) left to later tests."""
+    clear_graph_ast_cache()
+    reset_shadow_runtime_state_for_tests()
+    reset_shadow_bootstrap_checked_for_tests()
+    yield
+    clear_post_write_hooks()
+    clear_identity_config_stores()
+    reset_shadow_runtime_state_for_tests()
+    reset_shadow_bootstrap_checked_for_tests()
     clear_graph_ast_cache()
 
 
