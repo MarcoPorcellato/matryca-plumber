@@ -21,6 +21,7 @@ from loguru import logger
 
 from ..utils.bounded_json import BoundedJsonError, read_bounded_json
 from ..utils.env_parse import env_bool, env_float_clamped, env_int_clamped
+from .decode_exclusions import NonUtf8PageError
 from .global_fence_scanner import compute_page_protected_line_indices
 from .json_flock import cross_process_json_flock, cross_process_json_read_flock
 from .markdown_blocks import (
@@ -40,6 +41,7 @@ from .path_sandbox import (
     PathTraversalSecurityError,
     is_resolved_path_within_graph,
     read_graph_file_text,
+    read_graph_page_text_for_write,
     resolve_graph_relative_key,
 )
 from .safety.write_policy import GraphReadOnlyError, guard_graph_mutation
@@ -634,10 +636,37 @@ def _mutate_block_hygiene_property(
     if baseline_mtime is None or not occ_verify_before_write(page_path, baseline_mtime):
         return False
 
+    try:
+        return _mutate_block_hygiene_locked(
+            graph_root,
+            page_path,
+            block_uuid,
+            property_name,
+            prop_key=prop_key,
+            prop_pattern=prop_pattern,
+            baseline_mtime=baseline_mtime,
+            remove=remove,
+        )
+    except NonUtf8PageError as exc:
+        logger.warning("Link hygiene skipped (page not valid UTF-8): {}", exc)
+        return False
+
+
+def _mutate_block_hygiene_locked(
+    graph_root: Path,
+    page_path: Path,
+    block_uuid: str,
+    property_name: str,
+    *,
+    prop_key: str,
+    prop_pattern: re.Pattern[str],
+    baseline_mtime: int | float,
+    remove: bool,
+) -> bool:
     with page_rmw_lock(page_path):
         if file_mtime_drifted(page_path, baseline_mtime):
             return False
-        raw = read_graph_file_text(page_path, graph_root, errors="replace")
+        raw = read_graph_page_text_for_write(page_path, graph_root)
         lines = raw.splitlines(keepends=True)
         if not lines:
             lines = [""]
@@ -765,7 +794,10 @@ def register_page_links_from_path(graph_root: Path, page_path: Path) -> int:
             return _purge_registry_entries_for_page(graph_root, page_relpath)
         return 0
     try:
-        content = read_graph_file_text(page_path, graph_root, errors="replace")
+        content = read_graph_file_text(page_path, graph_root)
+    except UnicodeDecodeError:
+        # Not valid UTF-8: never register links (URLs/assets) taken from lossy text.
+        return 0
     except (OSError, PathTraversalSecurityError):
         return 0
     return merge_page_links_into_registry(graph_root, page_path, content)

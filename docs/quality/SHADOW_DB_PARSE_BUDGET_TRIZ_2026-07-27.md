@@ -336,6 +336,42 @@ page; availability demands that the page not be required.
 characters elsewhere in the code base, and write paths that read leniently, are not
 covered here. Excluding a page is not repairing it: the operator re-saves it as UTF-8.
 
+### 6.3 Write paths on the same input (#703)
+
+Excluding the page from the views (6.2) left the write paths reading it with a lossy
+decode and saving the result: the unreadable bytes were replaced by U+FFFD and the file
+stopped being recognisable as damaged. The `.bak` copy was overwritten on the next run, and
+the lossy text reached the LLM and the catalog.
+
+*Technical contradiction.* The daemon must **keep working on a page** (index it, link it,
+log it) and must **not change a page it cannot read** (Markdown is the source of truth).
+Working on the page needs its text; protecting it forbids guessing that text.
+
+*Physical contradiction.* The read must be lenient to keep the pipeline alive and strict to
+keep the bytes safe.
+
+*Principles applied.*
+
+- **Separation in time / Preliminary action (9, 10).** Check the bytes on disk at the
+  moment of the write, in the one primitive every page write goes through, not only when
+  the caller read them. A page that was valid at read time and was re-saved in another
+  encoding before the write is refused as well.
+- **Taking out (2).** Take the lossy decode out of every path that rewrites a page or
+  treats its text as authoritative; reads that only measure or search stay lenient and are
+  documented as non-authoritative.
+- **Segmentation (1).** The unit that is skipped is the page: others in the same cycle,
+  including a pass over the same journal or catalog, are processed normally.
+- **Feedback (23).** Record the page as skipped with a content-free reason (codec, reason,
+  byte offset) instead of processed, and let a later UTF-8 save change its modification
+  time so that it becomes pending again without any manual reset.
+- **Universality / Redundancy (6, 25).** The write guard does not depend on a flag; the
+  strict reads are the first line and the guard is the net behind them, so a future write
+  site cannot reintroduce the loss.
+
+*Left as a trade.* Backups remain one copy that a later successful change replaces; the
+fix adds no backup scheme. A refused change never touches an existing `.bak`. UTF-16
+without a byte-order mark and only ASCII text is valid UTF-8 and is not detected.
+
 **What quarantine does *not* do.** It does not make a pathological page parse faster. The
 25 measured pages still cannot be represented in the cache; the change is that their cost
 is now paid by those 25 pages instead of by all 3,378. Structural preflight (§5, point 5)

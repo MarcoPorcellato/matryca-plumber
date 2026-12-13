@@ -63,7 +63,10 @@ def _compute_incoming_full(graph_root: Path) -> dict[str, int]:
         title = page_title_from_path(root, path)
         incoming.setdefault(title, 0)
         try:
-            text = read_graph_file_text(path, root, errors="replace")
+            text = read_graph_file_text(path, root)
+        except UnicodeDecodeError:
+            # Not valid UTF-8: excluded from derived indexes (same contract as the alias index).
+            continue
         except OSError:
             continue
         for match in _wikilink.finditer(text):

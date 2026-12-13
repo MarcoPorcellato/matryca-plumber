@@ -16,6 +16,7 @@ from .backlink_index import load_incoming_backlinks
 from .bootstrap_stop import BootstrapHarvestStopped
 from .cognitive_llm import BootstrapSummaryResult, HarvestLLM
 from .cooperative_yield import io_batch_pause_seconds, yield_host
+from .decode_exclusions import DecodeExclusion, NonUtf8PageError
 from .generational_cache import patch_generational_caches_for_paths
 from .harvest_runtime import HarvestRuntimeConfig, load_harvest_runtime_config
 from .hierarchical_summarization import mapreduce_harvest_page_summary
@@ -40,6 +41,7 @@ from .master_catalog import (
 )
 from .page_namespace import detect_marpa_namespace
 from .page_write_lock import page_rmw_lock
+from .path_sandbox import graph_relative_path_key, read_graph_page_text_for_write
 
 _TYPE_LINE = re.compile(r"^\s*type::\s*(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
 _MARPA_DOMAINS = frozenset({"mappa", "area", "risorsa", "progetto", "archivio"})
@@ -53,7 +55,7 @@ BootstrapProgressCallback = Callable[
 
 def _progress_harvest_status(raw_status: str) -> BootstrapHarvestStatus | None:
     """Map per-page harvest outcomes to UI/bootstrap telemetry statuses."""
-    if raw_status == "skipped_empty":
+    if raw_status in ("skipped_empty", "skipped_non_utf8"):
         return "skipped"
     if raw_status in ("regex", "llm", "skipped", "error"):
         return cast(BootstrapHarvestStatus, raw_status)
@@ -68,6 +70,8 @@ class HarvestMetrics:
     regex_harvested: int = 0
     llm_harvested: int = 0
     skipped_empty: int = 0
+    skipped_non_utf8: int = 0
+    excluded_pages: list[DecodeExclusion] = field(default_factory=list)
     errors: int = 0
     pruned: int = 0
     index_rebuilt: bool = False
@@ -145,7 +149,7 @@ def _append_minimal_semantic_index(
         if baseline_mtime is not None and file_mtime_drifted(page_path, baseline_mtime):
             return False
         if page_path.is_file():
-            prev = read_graph_page_text(page_path, graph_root, errors="replace")
+            prev = read_graph_page_text_for_write(page_path, graph_root)
         else:
             prev = ""
             baseline_mtime = None
@@ -189,12 +193,30 @@ def _read_catalog_source(graph_root: Path, page_path: Path) -> tuple[str, Catalo
 
     if graph_read_mmap_enabled():
         with mmap_graph_page(page_path, graph_root) as view:
+            # Strict: a non-UTF-8 page raises UnicodeDecodeError and is skipped by the caller.
+            content = view.decode_utf8(errors="strict")
             extracted = extract_catalog_fields_from_mmap(view)
-            content = view.decode_utf8(errors="replace")
     else:
-        content = read_graph_page_text(page_path, graph_root, errors="replace")
+        content = read_graph_page_text(page_path, graph_root, errors="strict")
         extracted = extract_catalog_fields_from_content(content)
     return content, extracted
+
+
+def _non_utf8_exclusion(graph_root: Path, page_path: Path) -> DecodeExclusion:
+    """Content-free record (path, codec, reason, offset) for a page skipped by the harvest."""
+    rel = graph_relative_path_key(page_path, graph_root)
+    try:
+        read_graph_page_text_for_write(page_path, graph_root)
+    except NonUtf8PageError as exc:
+        return DecodeExclusion(
+            path=rel,
+            codec=exc.exclusion.codec,
+            reason=exc.exclusion.reason,
+            offset=exc.exclusion.offset,
+        )
+    except OSError:
+        pass
+    return DecodeExclusion(path=rel, codec="utf-8", reason="not valid UTF-8", offset=-1)
 
 
 def _raise_if_harvest_stopped(stop_event: threading.Event | None) -> None:
@@ -230,6 +252,9 @@ def harvest_page_into_catalog(
     orphan = incoming.get(title, 0) == 0
     try:
         content, extracted = _read_catalog_source(graph_root, page_path)
+    except UnicodeDecodeError:
+        # Not valid UTF-8: never catalogued, never sent to the LLM, never rewritten.
+        return "skipped_non_utf8", False, False
     except OSError as exc:
         return f"error:{exc}", False, False
 
@@ -266,12 +291,17 @@ def harvest_page_into_catalog(
     if not domain and summary_result.domain:
         domain = _normalize_domain(summary_result.domain)
 
-    if not _append_minimal_semantic_index(
-        graph_root,
-        page_path,
-        summary_result,
-        baseline_mtime=baseline_mtime,
-    ):
+    try:
+        appended = _append_minimal_semantic_index(
+            graph_root,
+            page_path,
+            summary_result,
+            baseline_mtime=baseline_mtime,
+        )
+    except NonUtf8PageError:
+        # Became non-UTF-8 after the strict read above (TOCTOU): nothing was written.
+        return "skipped_non_utf8", False, True
+    if not appended:
         return "pending_llm", False, True
     entry = _catalog_entry_from_harvest(
         summary=summary_result.summary,
@@ -364,6 +394,9 @@ def run_bootstrap_harvest(
             metrics.skipped_empty += 1
             if io_pause > 0:
                 time.sleep(io_pause)
+        elif status == "skipped_non_utf8":
+            metrics.skipped_non_utf8 += 1
+            metrics.excluded_pages.append(_non_utf8_exclusion(root, page_path))
         changed = changed or page_changed
         harvest_status = _progress_harvest_status(status)
         if on_page_cataloged is not None:

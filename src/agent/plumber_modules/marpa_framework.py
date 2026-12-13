@@ -17,7 +17,11 @@ from ...graph.markdown_blocks import (
 from ...graph.page_namespace import detect_marpa_namespace
 from ...graph.page_properties import inject_page_properties, page_property_keys
 from ...graph.page_write_lock import page_rmw_lock
-from ...graph.path_sandbox import read_graph_file_text, resolved_graph_root
+from ...graph.path_sandbox import (
+    read_graph_file_text,
+    read_graph_page_text_for_write,
+    resolved_graph_root,
+)
 from ..plumber_llm import MarpaClassificationResult
 from ..prompt_layout import build_cache_aligned_prompt
 from ._shared import ModuleOutcome, is_blank_page_content
@@ -215,7 +219,7 @@ def run_marpa_framework(
 
     with page_rmw_lock(page_path):
         if page_path.is_file():
-            text = read_graph_file_text(page_path, graph_root, errors="replace")
+            text = read_graph_page_text_for_write(page_path, graph_root)
         else:
             text = content
         if baseline_mtime is not None and file_mtime_drifted(page_path, baseline_mtime):

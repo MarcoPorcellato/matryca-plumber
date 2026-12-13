@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 _DETAIL_RE = re.compile(r"^(?P<codec>[^:]+): (?P<reason>.+) at byte (?P<offset>\d+)$")
 
@@ -63,6 +64,28 @@ def decode_exclusion_from_detail(rel_path: str, detail: str) -> DecodeExclusion:
     )
 
 
+class NonUtf8PageError(ValueError):
+    """A Markdown page is not valid UTF-8, so Plumber refuses to read-for-rewrite or replace it.
+
+    Raised by strict write-path reads and by the central atomic write guard. The message and
+    :attr:`exclusion` are content-free (path, codec, fixed reason text, byte offset). Plumber
+    never converts such a page: the operator re-saves it as UTF-8.
+    """
+
+    def __init__(self, path: str | Path, exclusion: DecodeExclusion) -> None:
+        self.path = str(path)
+        self.exclusion = exclusion
+        super().__init__(
+            f"Refusing to modify {self.path}: the page is not valid UTF-8 ({exclusion.detail}). "
+            "Re-save it as UTF-8; Plumber does not convert or rewrite it."
+        )
+
+
+def non_utf8_page_error(path: str | Path, exc: UnicodeDecodeError) -> NonUtf8PageError:
+    """Typed refusal built from a strict-decode failure (never carries page bytes)."""
+    return NonUtf8PageError(path, decode_exclusion_from_error(str(path), exc))
+
+
 def format_partial_coverage_note(exclusions: Iterable[DecodeExclusion], *, subject: str) -> str:
     """One-line, content-free warning that ``subject`` was computed without some pages."""
     paths = sorted(item.path for item in exclusions)
@@ -78,8 +101,10 @@ def format_partial_coverage_note(exclusions: Iterable[DecodeExclusion], *, subje
 
 __all__ = [
     "DecodeExclusion",
+    "NonUtf8PageError",
     "decode_exclusion_from_detail",
     "decode_exclusion_from_error",
     "format_decode_detail",
     "format_partial_coverage_note",
+    "non_utf8_page_error",
 ]

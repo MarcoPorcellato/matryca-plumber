@@ -11,6 +11,7 @@ from loguru import logger
 
 from ..daemon.ast_cache import get_graph_ast_cache
 from ..graph.alias_index import AliasIndex
+from ..graph.decode_exclusions import NonUtf8PageError
 from ..graph.global_fence_scanner import compute_page_protected_line_indices
 from ..graph.journal_task_scan import journal_file_path
 from ..graph.link_verification import (
@@ -21,10 +22,11 @@ from ..graph.link_verification import (
 from ..graph.logseq_uuid import find_malformed_block_refs, is_malformed_block_ref_error
 from ..graph.markdown_blocks import file_mtime_drifted, occ_snapshot
 from ..graph.page_write_lock import PageLockUnavailableError
-from ..graph.path_sandbox import read_graph_file_text
+from ..graph.path_sandbox import read_graph_page_text_for_write
 from ..utils.console_sanitize import sanitize_for_console
 from ..utils.token_logger import TokenLogger
 from .daemon_llm_client import InstructorLLMClient as _DaemonInstructorLLMClient
+from .daemon_page_queue import record_non_utf8_skip
 from .daemon_semantic_write import (
     CorrectionOutcome,
     SemanticIndexResult,
@@ -222,6 +224,12 @@ def finalize_link_and_journey_pass(
             )
             if result.get("ok") and result.get("code") == "applied":
                 settle_journey_journal_in_state(host, state)
+            elif not result.get("ok"):
+                logger.warning(
+                    "Journey log not written: {} ({})",
+                    result.get("code"),
+                    result.get("relative_path"),
+                )
         except OSError:
             logger.exception("Journey log upsert failed")
     if journey_state_updated:
@@ -242,7 +250,11 @@ def try_fast_track_cycle_file(
 
     state.last_file = sanitize_for_console(key)
     try:
-        content = read_graph_file_text(path, host.graph_root, errors="replace")
+        content = read_graph_page_text_for_write(path, host.graph_root)
+    except NonUtf8PageError as exc:
+        # Not valid UTF-8: settle as skipped; never quarantine-annotate, index or send to the LLM.
+        record_non_utf8_skip(host.graph_root, state, path, exc.exclusion)
+        return True
     except OSError:
         return False
 
@@ -301,7 +313,7 @@ def settle_journal_structural_cycle_file(
     host._save_cycle_checkpoint(state, path=path)
     try:
         if path.is_file():
-            content = read_graph_file_text(path, host.graph_root, errors="replace")
+            content = read_graph_page_text_for_write(path, host.graph_root)
             if link_verify_enabled():
                 try:
                     merge_page_links_into_registry(host.graph_root, path, content)
@@ -313,6 +325,8 @@ def settle_journal_structural_cycle_file(
             processed_at=datetime.now(tz=UTC).isoformat(),
             status="processed",
         )
+    except NonUtf8PageError as exc:
+        record_non_utf8_skip(host.graph_root, state, path, exc.exclusion)
     except Exception as exc:  # noqa: BLE001 - per-file settle must not abort cycle
         state.files[key] = FileState(
             mtime=mtime,
@@ -366,7 +380,7 @@ def process_llm_cycle_file(
     try:
         baseline_mtime = occ_snapshot(path) if path.is_file() else None
         if path.is_file():
-            content = read_graph_file_text(path, host.graph_root, errors="replace")
+            content = read_graph_page_text_for_write(path, host.graph_root)
             if link_verify_enabled():
                 try:
                     merge_page_links_into_registry(host.graph_root, path, content)
@@ -397,7 +411,7 @@ def process_llm_cycle_file(
             )
             host._save_cycle_checkpoint(state, path=path)
             if path.is_file():
-                content = read_graph_file_text(path, host.graph_root, errors="replace")
+                content = read_graph_page_text_for_write(path, host.graph_root)
                 refreshed_mtime = occ_snapshot(path)
                 if refreshed_mtime is not None:
                     baseline_mtime = refreshed_mtime
@@ -489,6 +503,9 @@ def process_llm_cycle_file(
             message=str(exc),
             prior=prior_rec,
         )
+    except NonUtf8PageError as exc:
+        # Not valid UTF-8 (at read time or, TOCTOU, at write time): nothing was written.
+        record_non_utf8_skip(host.graph_root, state, path, exc.exclusion)
     except Exception as exc:  # noqa: BLE001 - quarantine per-file; never abort cycle
         if is_malformed_block_ref_error(exc):
             protected_lines = compute_page_protected_line_indices(content)

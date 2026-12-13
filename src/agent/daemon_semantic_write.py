@@ -34,7 +34,7 @@ from ..graph.master_catalog import SEMANTIC_INDEX_HEADER, SEMANTIC_INDEX_HEADING
 from ..graph.mldoc_properties import parse_logseq_property_line
 from ..graph.page_path import page_title_from_path
 from ..graph.page_write_lock import page_rmw_lock
-from ..graph.path_sandbox import read_graph_file_text
+from ..graph.path_sandbox import read_graph_page_text_for_write
 from ..graph.safety.validators import validate_llm_write_diff
 from .page_prompt_session import PagePromptSession
 from .plumber_modules.backlink_backpropagator import BacklinkCorrection, run_backlink_backpropagator
@@ -493,7 +493,7 @@ def append_structural_lint_warning(
                 page_path,
             )
             return False
-        text = read_graph_file_text(page_path, graph_root, errors="replace")
+        text = read_graph_page_text_for_write(page_path, graph_root)
         if _structural_lint_section_present(text):
             return False
 
@@ -550,7 +550,7 @@ def apply_semantic_page_result(
 
     with page_rmw_lock(page_path):
         if page_path.is_file():
-            prev = read_graph_file_text(page_path, graph_root, errors="replace")
+            prev = read_graph_page_text_for_write(page_path, graph_root)
             if baseline_mtime is None:
                 baseline_mtime = read_file_mtime_ns(page_path)
         else:
@@ -677,7 +677,7 @@ def append_semantic_index(
 ) -> None:
     """Append a semantic index section without modifying existing user content."""
     if page_path.is_file():
-        prev = read_graph_file_text(page_path, graph_root, errors="replace")
+        prev = read_graph_page_text_for_write(page_path, graph_root)
         if _semantic_index_section_present(prev):
             return
     apply_semantic_page_result(

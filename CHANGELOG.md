@@ -54,6 +54,21 @@ Trama support is implied.
   such pages, and an existing but unreadable page title is never reported as free to
   create. Nothing is converted or rewritten, and UTF-8 stays strict. Alias scanning now
   also accepts a leading byte-order mark, as the rest of the graph reader does.
+- **Pages that are not valid UTF-8 are never rewritten** (#703) — daemon and mutation
+  paths read pages with a lossy decode and wrote the result back, so a Latin-1, invalid
+  UTF-8 or UTF-16 page was silently saved with U+FFFD in place of its original bytes, and
+  the next run overwrote the `.bak` copy with the damaged text. The default daemon (semantic
+  index, structural-lint quarantine, bootstrap harvest, link verification, journey log) was
+  exposed without any opt-in. Now the atomic page write refuses to replace an existing
+  Markdown file whose current bytes are not valid UTF-8, whatever the caller read and even
+  when block-reference validation is off; new files, assets and non-Markdown files are not
+  affected. Every path that rewrites a page reads it strictly, so a refused change touches
+  no byte, no backup, no linked page and creates no derived page. The daemon records such
+  pages as skipped, not processed, and picks them up again once they are saved as UTF-8.
+  They are not sent to the LLM or written to the catalog, the Master Index or the backlink
+  index, and explicit changes (for example `append_journal`) return a `non_utf8_page`
+  error. Nothing is converted. On a successful change to a valid page the existing `.bak`
+  is still replaced by the previous valid text, as before.
 
 - **Bounded dashboard reads** — on Linux and macOS, enforce a 1,800-second
   execution limit and a five-second cleanup deadline for dashboard work.
