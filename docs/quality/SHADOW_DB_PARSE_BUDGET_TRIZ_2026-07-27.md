@@ -299,6 +299,11 @@ the still-default-off `MATRYCA_SHADOW_DB_ENABLED`, so a default install is unaff
 - Raising `MATRYCA_PAGE_PARSE_TIMEOUT_S` (clamped 2–120 s) parks fewer pages at the cost
   of substantially slower rebuilds. It remains a trade, not a remedy — see §3.1.
 
+Quarantine also covers a page that is not valid UTF-8 (invalid bytes, UTF-16). It is
+parked under `parse_error` with no conversion and no change to the strict UTF-8 contract;
+the operator log names the graph-relative path and the decode position, never the content.
+With `MATRYCA_SHADOW_QUARANTINE_ENABLED=false` such a page aborts the rebuild explicitly.
+
 **What quarantine does *not* do.** It does not make a pathological page parse faster. The
 25 measured pages still cannot be represented in the cache; the change is that their cost
 is now paid by those 25 pages instead of by all 3,378. Structural preflight (§5, point 5)

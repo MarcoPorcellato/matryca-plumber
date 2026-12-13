@@ -10,7 +10,14 @@ _SHADOW_ERROR_MAX_LEN = 200
 _MAX_PATHS_IN_MESSAGE = 5
 _PARSE_ERROR_CATEGORY = re.compile(r"[^A-Za-z0-9_-]+")
 _PUBLIC_PARSE_CATEGORIES = frozenset(
-    {"timeout", "protocol_mismatch", "unpickle_error", "invalid_mode", "parse_error"}
+    {
+        "timeout",
+        "protocol_mismatch",
+        "unpickle_error",
+        "invalid_mode",
+        "parse_error",
+        "decode_error",
+    }
 )
 
 

@@ -202,6 +202,14 @@ def sync_page_into_connection(
             # so reads route to Markdown, and the caller keeps indexing the rest of the
             # graph — one pathological page must not disable the cache for all of it.
             connection.execute("DELETE FROM pages WHERE file_path = ?", (rel,))
+            if failure is not None and failure.error == "decode_error":
+                # Graph-relative path and decode position only: never page text or bytes.
+                logger.warning(
+                    "Shadow quarantined {}: file is not valid UTF-8 ({}). Reads for it use "
+                    "Markdown; re-save the file as UTF-8 to index it.",
+                    rel,
+                    failure.detail,
+                )
             record_quarantined_page(
                 connection,
                 rel,
