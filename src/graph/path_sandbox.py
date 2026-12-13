@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .decode_exclusions import non_utf8_page_error
 from .page_path import page_title_to_filename
 
 SECURITY_VIOLATION_MSG = "Security Violation: Path traversal attempt blocked."
@@ -56,6 +57,27 @@ def read_graph_file_text(
     """Read UTF-8 text only after the resolved path passes the graph sandbox."""
     safe = assert_path_within_graph(path, graph_root)
     return safe.read_text(encoding=encoding, errors=errors)
+
+
+def read_graph_page_text_for_write(path: Path | str, graph_root: str | Path) -> str:
+    """Strict UTF-8 read for any path that may rewrite the page or treat its text as authoritative.
+
+    ``errors="replace"`` would turn undecodable bytes into U+FFFD and a later write would make
+    that loss permanent, so this read never substitutes. A leading BOM is preserved (it stays
+    U+FEFF in the text and round-trips byte for byte).
+
+    Raises:
+        NonUtf8PageError: When the page bytes are not valid UTF-8 (content-free message).
+    """
+    safe = assert_path_within_graph(path, graph_root)
+    try:
+        return safe.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        try:
+            label = safe.relative_to(resolved_graph_root(graph_root)).as_posix()
+        except ValueError:
+            label = safe.name
+        raise non_utf8_page_error(label, exc) from exc
 
 
 def graph_relative_path_key(path: Path | str, graph_root: str | Path) -> str:

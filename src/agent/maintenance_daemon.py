@@ -601,8 +601,12 @@ class MaintenanceDaemon:
     def _sync_catalog_after_page_write(self, path: Path, title: str) -> None:
         """Upsert catalog row from on-disk semantic index immediately after a page write."""
         try:
-            new_text = read_graph_file_text(path, self.graph_root, errors="replace")
+            new_text = read_graph_file_text(path, self.graph_root)
             mtime = path.stat().st_mtime_ns
+        except UnicodeDecodeError:
+            # Never derive catalog rows from lossy text; the page stays out of the catalog.
+            logger.warning("Catalog sync skipped for {}: page is not valid UTF-8", title)
+            return
         except OSError as exc:
             self.token_logger.log_structural_lint_warning(
                 target_file=path,

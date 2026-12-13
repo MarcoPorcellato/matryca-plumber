@@ -36,10 +36,47 @@ Trama support is implied.
 
 - **Pages that are not valid UTF-8** — a Markdown file saved in another encoding
   (for example UTF-16 or Latin-1) no longer stops the Shadow read cache from being
-  built for the whole graph. That page is left out of the cache and its reads use the
-  Markdown file; the rest of the graph is indexed and the cache stays ready. The log
-  names the file and where decoding failed, never its content. Nothing is converted or
-  rewritten: re-save the file as UTF-8 to have it indexed.
+  built for the whole graph. That page is left out of the cache; the rest of the graph
+  is indexed and the cache stays ready. Reading that page fails with an explicit error
+  until it is valid UTF-8; it is not served from the cache or from a lossy decode. The
+  log names the file and where decoding failed, never its content. Nothing is converted
+  or rewritten: re-save the file as UTF-8 to have it indexed.
+- **Pages that are not valid UTF-8 in the in-memory graph and the alias index** — one
+  such page (invalid bytes, or UTF-16 with a byte-order mark) no longer stops the AST
+  cache from being built, so the daemon and the CLI commands that load the graph at
+  startup no longer fail with it, and no longer break alias lookup, entity resolution or
+  the catalog alias rebuild (#700, #701). The page is left out, and the rest of the graph
+  stays available. If a page that was valid becomes invalid, its previous structure and
+  aliases are dropped instead of being kept as current; re-saving the page as UTF-8, or
+  deleting it, restores or clears it on the next refresh. The log names the file, the
+  codec and the byte offset, never its content, once per distinct finding. The dashboard,
+  the block-reference lint and entity resolution state when they were computed without
+  such pages (a successful match reports it too), and an existing but unreadable page
+  title is never reported as free to create nor redirected to another page that holds it
+  as an alias. Link routing follows aliases as before, except an alias that names an
+  excluded page, so an unrelated unreadable page does not affect it. Nothing is converted or rewritten, and UTF-8 stays strict. Alias scanning now
+  also accepts a leading byte-order mark, as the rest of the graph reader does.
+- **Pages that are not valid UTF-8 are never rewritten** (#703) — daemon and mutation
+  paths read pages with a lossy decode and wrote the result back, so a Latin-1, invalid
+  UTF-8 or UTF-16 page was silently saved with U+FFFD in place of its original bytes, and
+  the next run overwrote the `.bak` copy with the damaged text. The default daemon (semantic
+  index, structural-lint quarantine, bootstrap harvest, link verification, journey log) was
+  exposed without any opt-in. Now the atomic page write refuses to replace an existing
+  Markdown file whose current bytes are not valid UTF-8, whatever the caller read and even
+  when block-reference validation is off; new files, assets and non-Markdown files are not
+  affected. Every path that rewrites a page reads it strictly, and every backup of a page
+  goes through one step that checks the bytes on disk as valid UTF-8 first and verifies the
+  copy before it replaces the `.bak`, so a refused change touches no byte, no backup, no
+  linked page and creates no derived page, even if the page changes encoding between the
+  read and the backup. If it changes encoding between the backup and the write, the write
+  is refused and the page stays intact, and the `.bak` then holds a valid copy of the page
+  as it was just before the change. The daemon records such
+  pages as skipped, not processed, and picks them up again once they are saved as UTF-8.
+  They are not sent to the LLM or written to the catalog, the Master Index or the backlink
+  index, and explicit changes (`append_journal`, `edit_property`, `generate_moc`,
+  `split_large`, `reparent`, `generate_flashcards`) return a `non_utf8_page` error that
+  names the page and the byte offset, never its content. Nothing is converted. On a successful change to a valid page the existing `.bak`
+  is still replaced by the previous valid text, as before.
 
 - **Bounded dashboard reads** — on Linux and macOS, enforce a 1,800-second
   execution limit and a five-second cleanup deadline for dashboard work.

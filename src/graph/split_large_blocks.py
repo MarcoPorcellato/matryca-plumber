@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import re
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 from .global_fence_scanner import compute_page_protected_line_indices
-from .markdown_blocks import atomic_write_bytes, bullet_indent_unit, read_page_lines
+from .markdown_blocks import (
+    atomic_write_bytes,
+    backup_existing_page,
+    bullet_indent_unit,
+    read_page_lines,
+)
 from .mldoc_guards import bullet_first_line_refactor_blocked, pre_id_block_lines_protected
 from .page_write_lock import page_rmw_lock
 
@@ -210,8 +214,7 @@ def _process_page(
         if dry_run:
             return hits, None, [str(path)]
 
-        bak = path.with_suffix(path.suffix + ".bak")
-        shutil.copy2(path, bak)
+        backup_existing_page(path)
         atomic_write_bytes(
             path,
             new_text.encode("utf-8"),

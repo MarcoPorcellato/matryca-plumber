@@ -7,6 +7,7 @@ from pathlib import Path
 
 from logseq_matryca_parser.graph import LogseqGraph
 
+from .decode_exclusions import DecodeExclusion, format_partial_coverage_note
 from .logseq_uuid import is_logseq_block_uuid
 
 
@@ -27,6 +28,8 @@ class BlockRefLintResult:
     defined_ids: int
     refs_checked: int
     broken: list[BrokenBlockRef]
+    # Pages not valid UTF-8, absent from the graph index: refs into or out of them are unchecked.
+    excluded_pages: tuple[DecodeExclusion, ...] = ()
 
     def format_report(self) -> str:
         """Human-readable Markdown summary for MCP tools."""
@@ -39,6 +42,13 @@ class BlockRefLintResult:
             f"- **Issues:** {len(self.broken)}",
             "",
         ]
+        if self.excluded_pages:
+            lines.append(
+                format_partial_coverage_note(self.excluded_pages, subject="this lint")
+                + " Refs inside them are not checked, and `unresolved` findings may point "
+                "to blocks that live in them."
+            )
+            lines.append("")
         if not self.broken:
             lines.append("No broken `((uuid))` references detected in the graph index.")
             return "\n".join(lines)
@@ -80,6 +90,7 @@ def lint_block_refs_in_graph(
     graph_root: str | Path,
     *,
     graph: LogseqGraph | None = None,
+    excluded_pages: tuple[DecodeExclusion, ...] = (),
 ) -> BlockRefLintResult:
     """Flag ``((uuid))`` refs whose targets are absent from the parser's global node registry."""
     root = Path(graph_root).expanduser().resolve(strict=False)
@@ -103,7 +114,9 @@ def lint_block_refs_in_graph(
     if graph is None:
         from .ast_cache import get_graph_ast_cache
 
-        graph = get_graph_ast_cache(root).get_graph()
+        cache = get_graph_ast_cache(root)
+        graph = cache.get_graph()
+        excluded_pages = tuple(cache.excluded_pages())
     pages_scanned = len(iter_scannable_pages_markdown(root))
     all_nodes = graph.query().execute()
     defined_ids = len(all_nodes)
@@ -129,6 +142,7 @@ def lint_block_refs_in_graph(
         defined_ids=defined_ids,
         refs_checked=refs_checked,
         broken=broken,
+        excluded_pages=excluded_pages,
     )
 
 

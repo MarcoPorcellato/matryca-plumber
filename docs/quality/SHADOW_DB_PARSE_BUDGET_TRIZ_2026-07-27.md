@@ -303,6 +303,85 @@ Quarantine also covers a page that is not valid UTF-8 (invalid bytes, UTF-16). I
 parked under `parse_error` with no conversion and no change to the strict UTF-8 contract;
 the operator log names the graph-relative path and the decode position, never the content.
 With `MATRYCA_SHADOW_QUARANTINE_ENABLED=false` such a page aborts the rebuild explicitly.
+Reading the quarantined page does not fall back to a lossy decode: it fails explicitly until
+the page is valid UTF-8, and its earlier content is removed from the cache rather than kept
+as current.
+
+### 6.2 The same input in the in-memory graph and the alias index (#700, #701)
+
+The in-memory AST cache and the alias index read the same strict UTF-8 bytes and failed on
+the same page, so one such page kept the daemon from starting and broke alias lookup.
+
+*Technical contradiction.* The graph view should be **complete** (orphans, backlinks, alias
+uniqueness and block-reference checks assume every page is in it) and **available** (the
+daemon must start and answer with an input it cannot read). Completeness demands the
+page; availability demands that the page not be required.
+
+*Principles applied.*
+
+- **Partial action / Segmentation (1, 16).** Exclude only the offending page instead of
+  failing the whole build; the unit of failure becomes the page.
+- **Prior counteraction / Feedback (11, 23).** Make the exclusion explicit and carry it
+  to the consumers: a content-free record (graph-relative path, codec, reason, byte
+  offset), a count on the dashboard, a partial-coverage line in block-reference lint, and
+  a flag on entity resolution. Completeness stops being an implicit assumption and becomes
+  a stated property of each answer.
+- **Intermediary / Discarding (24, 34).** Drop what the page contributed earlier (its
+  AST nodes and aliases) as soon as it stops being readable, so stale data is never
+  presented as current; recovery needs only the next refresh once the page is valid.
+- **Preliminary protection (9).** An existing page that cannot be read still blocks
+  creation of a page with the same title, and its title outranks an alias that another
+  page holds, so a link is never routed to the wrong page. A successful alias match also
+  carries the number of excluded pages. Link routing follows aliases as before, except
+  an alias that names an excluded page (a title or canonical target that cannot be read),
+  which is kept as written; an unrelated unreadable page does not degrade routing.
+
+*Left as a trade, not a remedy.* Counts and scans that decode with replacement
+characters elsewhere in the code base, and write paths that read leniently, are not
+covered here. Excluding a page is not repairing it: the operator re-saves it as UTF-8.
+
+### 6.3 Write paths on the same input (#703)
+
+Excluding the page from the views (6.2) left the write paths reading it with a lossy
+decode and saving the result: the unreadable bytes were replaced by U+FFFD and the file
+stopped being recognisable as damaged. The `.bak` copy was overwritten on the next run, and
+the lossy text reached the LLM and the catalog.
+
+*Technical contradiction.* The daemon must **keep working on a page** (index it, link it,
+log it) and must **not change a page it cannot read** (Markdown is the source of truth).
+Working on the page needs its text; protecting it forbids guessing that text.
+
+*Physical contradiction.* The read must be lenient to keep the pipeline alive and strict to
+keep the bytes safe.
+
+*Principles applied.*
+
+- **Separation in time / Preliminary action (9, 10).** Check the bytes on disk at the
+  moment of the write, in the one primitive every page write goes through, not only when
+  the caller read them. A page that was valid at read time and was re-saved in another
+  encoding before the write is refused as well.
+- **Taking out (2).** Take the lossy decode out of every path that rewrites a page or
+  treats its text as authoritative; reads that only measure or search stay lenient and are
+  documented as non-authoritative.
+- **Segmentation (1).** The unit that is skipped is the page: others in the same cycle,
+  including a pass over the same journal or catalog, are processed normally.
+- **Feedback (23).** Record the page as skipped with a content-free reason (codec, reason,
+  byte offset) instead of processed, and let a later UTF-8 save change its modification
+  time so that it becomes pending again without any manual reset.
+- **Universality / Redundancy (6, 25).** The write guard does not depend on a flag; the
+  strict reads are the first line and the guard is the net behind them, so a future write
+  site cannot reintroduce the loss. Every page backup goes through one helper that checks
+  the bytes on disk, copies to a temporary file, verifies the copy and only then replaces
+  the `.bak`, so the same guarantee holds for the backup, including when the page changes
+  encoding between the read and the copy.
+
+*Left as a trade.* Backups remain one copy that a later successful change replaces; the
+fix adds no backup scheme. A refused change never touches an existing `.bak`; the only
+window left is the microseconds between the guard's read and the final rename, which cannot
+be closed without locks shared with the editor. If the page turns non-UTF-8 after the
+backup and before the write, the write is refused, the page stays intact, and the `.bak`
+holds a valid copy of the page as it was just before the change (never lossy text). UTF-16
+without a byte-order mark and only ASCII text is valid UTF-8 and is not detected.
 
 **What quarantine does *not* do.** It does not make a pathological page parse faster. The
 25 measured pages still cannot be represented in the cache; the change is that their cost

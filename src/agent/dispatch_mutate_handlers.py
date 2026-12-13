@@ -12,6 +12,7 @@ from ..graph.advanced_query_block import (
     resolve_advanced_query_preset,
     wrap_logseq_advanced_query,
 )
+from ..graph.decode_exclusions import NonUtf8PageError, non_utf8_refusal_result
 from ..graph.journal_task_scan import append_journal_markdown_section
 from ..graph.markdown_blocks import OCCConflictError, graph_safe_page_path, read_file_mtime_ns
 from ..graph.moc_page import write_moc_page
@@ -110,7 +111,12 @@ async def handle_mutate_edit_property(
             baseline_mtime=baseline_mtime,
         ).as_dict()
 
-    edit_out = cast(dict[str, Any], await asyncio.to_thread(_edit))
+    try:
+        edit_out = cast(dict[str, Any], await asyncio.to_thread(_edit))
+    except NonUtf8PageError as exc:
+        return non_utf8_refusal_result(
+            exc.exclusion.path, exc, dry_run=bool(prop_opts.get("dry_run", True))
+        )
     if page_notes:
         edit_out["warnings"] = page_notes
         for note in page_notes:
@@ -263,13 +269,16 @@ async def handle_mutate_generate_moc(
     moc_opts = parse_json_object(payload, field_name="payload") if payload.strip() else {}
     output_page_title = moc_opts.get("output_page_title")
     dry_run = bool(moc_opts.get("dry_run", True))
-    return await asyncio.to_thread(
-        write_moc_page,
-        graph_path,
-        namespace,
-        output_page_title=str(output_page_title) if output_page_title else None,
-        dry_run=dry_run,
-    )
+    try:
+        return await asyncio.to_thread(
+            write_moc_page,
+            graph_path,
+            namespace,
+            output_page_title=str(output_page_title) if output_page_title else None,
+            dry_run=dry_run,
+        )
+    except NonUtf8PageError as exc:
+        return non_utf8_refusal_result(exc.exclusion.path, exc, dry_run=dry_run)
 
 
 _MUTATE_HANDLERS: dict[MutateGraphAction, MutateHandler] = {

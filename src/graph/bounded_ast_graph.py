@@ -33,6 +33,7 @@ from .bounded_page_parse import (
     BoundedParseResult,
     parse_page_text_bounded,
 )
+from .decode_exclusions import format_decode_detail
 from .path_sandbox import assert_path_within_graph, read_graph_file_text
 
 
@@ -121,7 +122,7 @@ def _decode_failure(exc: UnicodeDecodeError) -> BoundedGraphPageResult:
             timed_out=False,
             elapsed_s=0.0,
             error="decode_error",
-            detail=f"{exc.encoding}: {exc.reason} at byte {exc.start}",
+            detail=format_decode_detail(exc),
         )
     )
 

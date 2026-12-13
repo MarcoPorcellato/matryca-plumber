@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
+from loguru import logger
+
 from ..graph.alias_index import iter_alias_source_paths
+from ..graph.decode_exclusions import DecodeExclusion, decode_exclusion_from_error
 from ..graph.global_fence_scanner import compute_page_protected_line_indices
 from ..graph.logseq_uuid import find_malformed_block_refs
-from ..graph.path_sandbox import read_graph_file_text
+from ..graph.path_sandbox import graph_relative_path_key, read_graph_file_text
 from .daemon_semantic_write import _page_title_from_path, _semantic_index_section_present
 from .daemon_state import (
     DaemonState,
+    FileState,
     _daemon_file_key,
     _lock_backoff_active,
     _lookup_file_state,
@@ -48,10 +53,52 @@ def _mtime_matches(stored: float, current: float) -> bool:
 
 
 def _read_page_content(path: Path, graph_root: Path) -> str:
+    """Strict page text for queue decisions; ``""`` when unreadable or not valid UTF-8."""
+    text, _exclusion = _read_page_or_exclusion(path, graph_root)
+    return text
+
+
+def _read_page_or_exclusion(path: Path, graph_root: Path) -> tuple[str, DecodeExclusion | None]:
+    """Strict read: ``(text, None)`` or ``("", exclusion)`` when the page is not valid UTF-8."""
     try:
-        return read_graph_file_text(path, graph_root, errors="replace")
+        return read_graph_file_text(path, graph_root), None
+    except UnicodeDecodeError as exc:
+        return "", decode_exclusion_from_error(graph_relative_path_key(path, graph_root), exc)
     except OSError:
-        return ""
+        return "", None
+
+
+def record_non_utf8_skip(
+    graph_root: Path,
+    state: DaemonState,
+    path: Path,
+    exclusion: DecodeExclusion,
+) -> None:
+    """Register a page that is not valid UTF-8 as ``skipped`` (never ``processed``).
+
+    The record is content-free (codec, fixed reason, byte offset). It is keyed by mtime like any
+    other file record, so saving the page again as UTF-8 makes it pending again.
+    """
+    key, rec = _lookup_file_state(graph_root, state, path)
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return
+    message = f"not valid UTF-8 ({exclusion.detail})"
+    if (
+        rec is not None
+        and rec.status == "skipped"
+        and rec.error == message
+        and _mtime_matches(rec.mtime, mtime)
+    ):
+        return
+    logger.warning("Skipping {}: {}", exclusion.path, message)
+    state.files[key] = FileState(
+        mtime=mtime,
+        processed_at=datetime.now(tz=UTC).isoformat(),
+        status="skipped",
+        error=message,
+    )
 
 
 def _page_is_terminal_skip(content: str) -> bool:
@@ -74,7 +121,12 @@ def page_needs_phase2_cognitive(
     if title in MATRYCA_GENERATED_PAGE_TITLES:
         return False
 
-    text = content if content is not None else _read_page_content(path, graph_root)
+    if content is None:
+        text, exclusion = _read_page_or_exclusion(path, graph_root)
+        if exclusion is not None:
+            return False
+    else:
+        text = content
     if _page_is_terminal_skip(text):
         return False
 
@@ -179,7 +231,11 @@ def list_pending_files(
         if title in MATRYCA_GENERATED_PAGE_TITLES:
             continue
         if phase2:
-            if page_needs_phase2_cognitive(graph_root, path, state):
+            text, exclusion = _read_page_or_exclusion(path, graph_root)
+            if exclusion is not None:
+                record_non_utf8_skip(graph_root, state, path, exclusion)
+                continue
+            if page_needs_phase2_cognitive(graph_root, path, state, content=text):
                 pending.append(path)
             continue
         _key, rec = _lookup_file_state(graph_root, state, path)
@@ -191,6 +247,10 @@ def list_pending_files(
                 continue
             if _lock_backoff_active(rec):
                 continue
+        _text, exclusion = _read_page_or_exclusion(path, graph_root)
+        if exclusion is not None:
+            record_non_utf8_skip(graph_root, state, path, exclusion)
+            continue
         pending.append(path)
     return pending
 
@@ -213,4 +273,5 @@ __all__ = [
     "list_pending_files",
     "page_needs_phase2_cognitive",
     "prune_stale_daemon_file_entries",
+    "record_non_utf8_skip",
 ]

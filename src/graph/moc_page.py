@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
-from .markdown_blocks import atomic_write_bytes, graph_safe_page_path
+from .markdown_blocks import atomic_write_bytes, backup_existing_page, graph_safe_page_path
 from .page_path import filename_to_page_title
 from .page_write_lock import page_rmw_lock
 
@@ -95,7 +94,7 @@ def write_moc_page(
     path.parent.mkdir(parents=True, exist_ok=True)
     with page_rmw_lock(path):
         if path.is_file():
-            shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+            backup_existing_page(path)
         atomic_write_bytes(path, md.encode("utf-8"), graph_root=root)
 
     return {

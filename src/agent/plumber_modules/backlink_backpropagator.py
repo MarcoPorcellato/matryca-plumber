@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Literal
 
 from ...graph.alias_index import AliasIndex, resolve_canonical_page_title
+from ...graph.decode_exclusions import NonUtf8PageError
 from ...graph.generational_cache import patch_generational_caches_for_paths
 from ...graph.markdown_blocks import atomic_write_bytes_if_unchanged, read_file_mtime_ns
 from ...graph.page_write_lock import page_rmw_lock
-from ...graph.path_sandbox import read_graph_file_text
+from ...graph.path_sandbox import read_graph_page_text_for_write
 from ._shared import ModuleOutcome, page_file_exists, resolve_page_path
 
 _BACKLINK_HEADING = "### Matryca Backlink Context"
@@ -233,30 +234,40 @@ def run_backlink_backpropagator(
                 continue
             summary = _summary_from_correction(correction, source_title)
             modified = False
-            with page_rmw_lock(target_path):
-                prev = read_graph_file_text(target_path, graph_root, errors="replace")
-                if not prev.strip():
-                    continue
-                baseline_mtime = read_file_mtime_ns(target_path)
-                if baseline_mtime is None:
-                    continue
-                new_text, changed = _upsert_backlink_in_content(
-                    prev,
-                    source_title=source_title,
-                    target_title=target,
-                    summary=summary,
-                    block_uuid=correction.block_uuid,
-                )
-                if not changed:
-                    continue
-                if not atomic_write_bytes_if_unchanged(
-                    target_path,
-                    new_text.encode("utf-8"),
-                    graph_root=graph_root,
-                    baseline_mtime=baseline_mtime,
-                ):
-                    continue
-                modified = True
+            try:
+                with page_rmw_lock(target_path):
+                    prev = read_graph_page_text_for_write(target_path, graph_root)
+                    if not prev.strip():
+                        continue
+                    baseline_mtime = read_file_mtime_ns(target_path)
+                    if baseline_mtime is None:
+                        continue
+                    new_text, changed = _upsert_backlink_in_content(
+                        prev,
+                        source_title=source_title,
+                        target_title=target,
+                        summary=summary,
+                        block_uuid=correction.block_uuid,
+                    )
+                    if not changed:
+                        continue
+                    if not atomic_write_bytes_if_unchanged(
+                        target_path,
+                        new_text.encode("utf-8"),
+                        graph_root=graph_root,
+                        baseline_mtime=baseline_mtime,
+                    ):
+                        continue
+                    modified = True
+            except NonUtf8PageError:
+                # The linked page is not valid UTF-8: leave it untouched, skip this target.
+                outcome.details.append(f"backprop-skipped-non-utf8:{target}")
+                continue
+            except OSError:
+                # The target cannot be located or opened: the source page is already written,
+                # so no error may rise from here. Skip and note it.
+                outcome.details.append(f"backprop-skipped-unresolvable:{target}")
+                continue
             if modified:
                 outcome.pages_modified.append(target)
                 outcome.details.append(f"backprop:{source_title}->{target}")

@@ -52,8 +52,11 @@ def page_file_exists(graph_root: Path, page_title: str) -> bool:
 
 
 def resolve_page_path(graph_root: Path, page_title: str) -> Path | None:
+    """Path of the page ``page_title`` names; follows the same existing-title lookup as
+    :func:`page_file_exists`, so an alias that exists resolves to its canonical file."""
+    existing = resolve_existing_page_title(graph_root, page_title)
     try:
-        path = graph_safe_page_path(graph_root, page_title)
+        path = graph_safe_page_path(graph_root, existing or page_title)
     except ValueError:
         return None
     return path

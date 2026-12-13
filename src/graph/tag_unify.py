@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .decode_exclusions import NonUtf8PageError
 from .global_fence_scanner import compute_page_protected_line_indices
-from .markdown_blocks import atomic_write_bytes, iter_graph_markdown_files
+from .markdown_blocks import (
+    atomic_write_bytes,
+    backup_existing_page,
+    iter_graph_markdown_files,
+)
 from .mldoc_properties import double_quoted_spans_in_value, parse_logseq_property_line
 from .page_write_lock import page_rmw_lock
-from .path_sandbox import read_graph_file_text
+from .path_sandbox import read_graph_file_text, read_graph_page_text_for_write
 
 _TAG_RE = re.compile(r"#([\w./-]+)", re.UNICODE)
 
@@ -99,7 +103,10 @@ def scan_tag_clusters(graph_root: str | Path) -> list[TagLintRow]:
     clusters: dict[str, TagCluster] = {}
     for path in iter_graph_markdown_files(root):
         try:
-            text = read_graph_file_text(path, root, errors="replace")
+            text = read_graph_file_text(path, root)
+        except UnicodeDecodeError:
+            # Not valid UTF-8: its tags would come from lossy text and feed the rewrite mapping.
+            continue
         except OSError:
             continue
         for line in text.splitlines():
@@ -239,7 +246,17 @@ def _tag_unify_process_file(
     """Rewrite tag variants in one file. Returns (result, replacements, next preview_count)."""
     with page_rmw_lock(path):
         try:
-            raw = read_graph_file_text(path, root, errors="replace")
+            raw = read_graph_page_text_for_write(path, root)
+        except NonUtf8PageError as exc:
+            return (
+                TagUnifyFileResult(
+                    relative_path=path.relative_to(root).as_posix(),
+                    replacements=0,
+                    preview=f"_skipped: not valid UTF-8 ({exc.exclusion.detail})_",
+                ),
+                0,
+                preview_count,
+            )
         except OSError as exc:
             return (
                 TagUnifyFileResult(
@@ -260,8 +277,20 @@ def _tag_unify_process_file(
             preview = f"_{n} replacement(s) in `{rel}`_"
             preview_count += 1
         if not dry_run:
-            bak = path.with_suffix(path.suffix + ".bak")
-            shutil.copy2(path, bak)
+            try:
+                # Strict check on the bytes on disk, then the backup (TOCTOU): a rejected
+                # rewrite must not overwrite an existing ``.bak``.
+                backup_existing_page(path)
+            except NonUtf8PageError as exc:
+                return (
+                    TagUnifyFileResult(
+                        relative_path=rel,
+                        replacements=0,
+                        preview=f"_skipped: not valid UTF-8 ({exc.exclusion.detail})_",
+                    ),
+                    0,
+                    preview_count,
+                )
             atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=root)
         return (
             TagUnifyFileResult(relative_path=rel, replacements=n, preview=preview),

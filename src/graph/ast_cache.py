@@ -19,6 +19,7 @@ from .bounded_ast_graph import (
     replace_graph_page_by_source_path,
 )
 from .bounded_page_parse import reset_bounded_page_parse_worker_for_tests
+from .decode_exclusions import DecodeExclusion, decode_exclusion_from_detail
 
 FileEventKind = Literal["created", "modified", "deleted"]
 
@@ -52,6 +53,32 @@ class GraphAstCache:
         self.graph_root = graph_root.expanduser().resolve(strict=False)
         self._lock = threading.RLock()
         self._graph: LogseqGraph | None = None
+        # Pages left out because they are not valid UTF-8, keyed by graph-relative path.
+        self._excluded: dict[str, DecodeExclusion] = {}
+
+    def _relative_key(self, path: Path) -> str:
+        try:
+            return path.relative_to(self.graph_root).as_posix()
+        except ValueError:
+            return path.name
+
+    def _record_exclusion(self, path: Path, failure: BoundedGraphParseFailure) -> None:
+        """Remember a decode-excluded page and warn once per distinct finding (no content)."""
+        rel = self._relative_key(path)
+        exclusion = decode_exclusion_from_detail(rel, failure.detail)
+        if self._excluded.get(rel) != exclusion:
+            logger.warning(
+                "AST cache excluded {}: file is not valid UTF-8 ({}). The page is left out of "
+                "the graph view; re-save it as UTF-8 to include it.",
+                rel,
+                exclusion.detail,
+            )
+        self._excluded[rel] = exclusion
+
+    def excluded_pages(self) -> list[DecodeExclusion]:
+        """Pages excluded because they are not valid UTF-8 (content-free, sorted by path)."""
+        with self._lock:
+            return sorted(self._excluded.values(), key=lambda item: item.path)
 
     def bootstrap(self) -> LogseqGraph:
         """Build and atomically publish a complete bounded-parsed graph."""
@@ -65,9 +92,15 @@ class GraphAstCache:
                     phase="start",
                 ).info("AST cache bootstrap started")
                 started = time.perf_counter()
+                self._excluded = {}
                 pages = []
                 for path in markdown_paths:
                     result = parse_graph_page_bounded(path, self.graph_root)
+                    if result.failure is not None and result.failure.error == "decode_error":
+                        # Not valid UTF-8: leave this page out and keep the rest of the graph
+                        # available. Other failures (timeout, parse, read) still abort.
+                        self._record_exclusion(path, result.failure)
+                        continue
                     if result.page is None or result.failure is not None:
                         failure = result.failure or BoundedGraphParseFailure(
                             content_hash="",
@@ -87,6 +120,7 @@ class GraphAstCache:
                     graph=str(self.graph_root),
                     markdown_files=markdown_files,
                     pages_indexed=page_count,
+                    pages_excluded_non_utf8=len(self._excluded),
                     duration_s=elapsed_s,
                     phase="complete",
                 ).info("AST cache bootstrap complete")
@@ -102,9 +136,16 @@ class GraphAstCache:
         with self._lock:
             graph = self.bootstrap()
             if kind == "deleted" or not resolved.is_file():
+                self._excluded.pop(self._relative_key(resolved), None)
                 self._graph = replace_graph_page_by_source_path(graph, resolved, None)
                 return
             result = parse_graph_page_bounded(resolved, self.graph_root)
+            if result.failure is not None and result.failure.error == "decode_error":
+                # The page is no longer valid UTF-8: its previous AST must not stay usable as
+                # current information, so remove it and mark the page excluded.
+                self._record_exclusion(resolved, result.failure)
+                self._graph = replace_graph_page_by_source_path(graph, resolved, None)
+                return
             if result.page is None or result.failure is not None:
                 failure = result.failure
                 logger.bind(
@@ -122,6 +163,7 @@ class GraphAstCache:
                     "AST cache page reindex failed; preserving last complete graph"
                 )
                 return
+            self._excluded.pop(self._relative_key(resolved), None)
             self._graph = staged
 
     def get_block_by_uuid(self, block_uuid: str) -> LogseqNode | None:

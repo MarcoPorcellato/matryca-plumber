@@ -8,7 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from ...graph.path_sandbox import read_graph_file_text
+from ...graph.path_sandbox import read_graph_page_text_for_write
 from ..page_prompt_session import PagePromptSession, build_page_prompt_session
 from ..plumber_config import PlumberLintConfig
 from ._shared import ModuleOutcome, is_journal_page_path
@@ -81,7 +81,7 @@ def _run_cognitive_module_safe(
 def _refresh_content_if_on_disk(page_path: Path, graph_root: Path, content: str) -> str:
     """Re-read page content from disk if a module wrote it; else keep the in-memory copy."""
     if page_path.is_file():
-        return read_graph_file_text(page_path, graph_root, errors="replace")
+        return read_graph_page_text_for_write(page_path, graph_root)
     return content
 
 

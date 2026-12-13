@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass
@@ -11,9 +12,14 @@ from pathlib import Path
 
 from loguru import logger
 
+from .decode_exclusions import non_utf8_page_error
 from .io_retry import IO_RETRY_ATTEMPTS, IO_RETRY_INITIAL_DELAY_S, IO_RETRY_MAX_DELAY_S
 from .logseq_uuid import assert_valid_block_refs_in_markdown
-from .path_sandbox import PathTraversalSecurityError, assert_path_within_graph, read_graph_file_text
+from .path_sandbox import (
+    PathTraversalSecurityError,
+    assert_path_within_graph,
+    read_graph_page_text_for_write,
+)
 from .path_sandbox import graph_safe_page_path as _graph_safe_page_path
 from .safety.write_policy import guard_graph_mutation
 
@@ -112,7 +118,7 @@ def read_page_lines(
         return None, None, "path_escapes_graph"
     if not path.is_file():
         return None, None, "page_not_found"
-    text = read_graph_file_text(path, root, encoding="utf-8")
+    text = read_graph_page_text_for_write(path, root)
     return path, text.splitlines(keepends=True), None
 
 
@@ -288,6 +294,63 @@ def atomic_write_bytes_if_unchanged(
     return True
 
 
+def assert_existing_page_is_utf8(file_path: str | Path) -> None:
+    """Refuse to replace an existing Markdown page whose current bytes are not valid UTF-8.
+
+    Central safety net of the atomic write primitive: whatever the caller read (or assumed),
+    the bytes on disk are checked immediately before they would be replaced, so a page that
+    became non-UTF-8 after the caller's read (TOCTOU) is never overwritten. Only existing
+    ``*.md`` regular files are checked; new files and non-Markdown files are exempt.
+
+    Raises:
+        NonUtf8PageError: When the current bytes do not decode strictly as UTF-8.
+    """
+    path = Path(file_path)
+    if path.suffix.lower() != ".md":
+        return
+    try:
+        current = path.read_bytes()
+    except (FileNotFoundError, IsADirectoryError):
+        return
+    try:
+        current.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise non_utf8_page_error(path.name, exc) from exc
+
+
+def backup_existing_page(file_path: str | Path) -> Path:
+    """Verify the page is valid UTF-8, then copy it to its ``.bak`` sibling.
+
+    The single "strict check, then backup" step for every page mutation. A write that would be
+    refused (the page bytes are not valid UTF-8) must not create or overwrite a backup. The
+    check runs on the bytes on disk, and the copy lands in a temporary file that is verified
+    again before it atomically replaces the ``.bak``: a page that turns non-UTF-8 between the
+    check and the copy (TOCTOU) never poisons or replaces an existing backup.
+
+    Returns:
+        The ``.bak`` path (``<page>.md.bak``).
+
+    Raises:
+        NonUtf8PageError: When the page bytes are not valid UTF-8 (the backup is not touched).
+    """
+    path = Path(file_path)
+    assert_existing_page_is_utf8(path)
+    bak = path.with_suffix(path.suffix + ".bak")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{bak.name}.", suffix=".tmp", dir=str(bak.parent))
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copy2(path, tmp)
+        try:
+            tmp.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise non_utf8_page_error(path.name, exc) from exc
+        os.replace(tmp, bak)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return bak
+
+
 def atomic_write_bytes(
     file_path: str | Path,
     data: bytes,
@@ -305,6 +368,8 @@ def atomic_write_bytes(
     Raises:
         ValueError: When ``file_path`` escapes ``graph_root`` or a ``*.md`` payload contains a
             malformed ``((uuid))`` block reference (unless ``validate_block_refs=False``).
+        NonUtf8PageError: When an existing ``*.md`` target is not valid UTF-8 on disk at commit
+            time. Independent of ``validate_block_refs``; nothing is replaced.
     """
     guard_graph_mutation(graph_root, file_path, operation="atomic_write_bytes")
     is_markdown = Path(file_path).suffix.lower() == ".md"
@@ -328,6 +393,8 @@ def atomic_write_bytes(
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
+            if is_markdown:
+                assert_existing_page_is_utf8(path)
             os.replace(tmp_path, path)
             committed = True
             try:
@@ -444,6 +511,8 @@ def iter_graph_markdown_files(graph_root: str | Path) -> list[Path]:
 __all__ = [
     "OCCConflictError",
     "OCCSnapshot",
+    "assert_existing_page_is_utf8",
+    "backup_existing_page",
     "atomic_write_bytes",
     "atomic_write_bytes_if_unchanged",
     "atomic_write_file",

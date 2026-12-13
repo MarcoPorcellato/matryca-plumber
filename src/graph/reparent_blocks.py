@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +10,7 @@ from pathlib import Path
 from .global_fence_scanner import compute_page_protected_line_indices
 from .markdown_blocks import (
     atomic_write_bytes,
+    backup_existing_page,
     bullet_indent_unit,
     locate_block_by_uuid,
     read_page_lines,
@@ -237,8 +237,7 @@ def refactor_logseq_blocks(
                 preview_lines=previews[:20],
             )
 
-        bak = path.with_suffix(path.suffix + ".bak")
-        shutil.copy2(path, bak)
+        bak = backup_existing_page(path)
         atomic_write_bytes(
             path,
             new_text.encode("utf-8"),

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 from .markdown_blocks import (
     atomic_write_bytes,
+    backup_existing_page,
     bullet_indent_unit,
     locate_block_by_uuid,
     read_page_lines,
@@ -153,8 +153,7 @@ def append_logseq_flashcards_under_block(
                 path=str(path),
             )
 
-        bak = path.with_suffix(path.suffix + ".bak")
-        shutil.copy2(path, bak)
+        bak = backup_existing_page(path)
         atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=graph_root)
 
         return FlashcardAppendResult(

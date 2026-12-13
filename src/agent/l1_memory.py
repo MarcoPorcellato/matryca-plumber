@@ -211,6 +211,16 @@ def collect_l1_markdown_paths(
     return []
 
 
+def _decode_l1_strict(raw: bytes, *, truncated: bool) -> str | None:
+    """Strict UTF-8 decode; tolerates only a multibyte character cut by the size cap."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if truncated and exc.reason == "unexpected end of data" and exc.end >= len(raw):
+            return raw[: exc.start].decode("utf-8")
+        return None
+
+
 def read_l1_memory_text(
     paths: list[Path],
     *,
@@ -256,7 +266,12 @@ def read_l1_memory_text(
             raw = raw[:remaining]
             truncated = True
 
-        text = raw.decode("utf-8", errors="replace")
+        # Context sent to the LLM must never contain U+FFFD from a lossy decode: a file that
+        # is not valid UTF-8 is left out (read-only path, nothing is rewritten).
+        text = _decode_l1_strict(raw, truncated=truncated)
+        if text is None:
+            chunks.append(f"<!-- skipped (not valid UTF-8): {path.name} -->\n")
+            continue
         labels.append(path.name)
         total += len(raw)
         notice = " _(truncated to size limit)_" if truncated else ""

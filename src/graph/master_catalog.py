@@ -491,7 +491,7 @@ def extract_catalog_fields_from_mmap(view: MmapTextView) -> CatalogEntry | None:
     """Fast regex read of semantic index metadata from a mmap view."""
     if view.search(SEMANTIC_INDEX_HEADING) is None:
         return None
-    return extract_catalog_fields_from_content(view.decode_utf8())
+    return extract_catalog_fields_from_content(view.decode_utf8(errors="strict"))
 
 
 def extract_catalog_fields_from_content(content: str) -> CatalogEntry | None:
@@ -529,8 +529,11 @@ def entry_from_page_path(graph_root: Path, page_path: Path) -> CatalogEntry | No
     if not page_path.is_file():
         return None
     try:
-        content = read_graph_page_text(page_path, graph_root, errors="replace")
+        # Strict: catalog summaries are authoritative; never derive them from lossy text.
+        content = read_graph_page_text(page_path, graph_root, errors="strict")
         mtime_ns = page_path.stat().st_mtime_ns
+    except UnicodeDecodeError:
+        return None
     except OSError:
         return None
 
@@ -621,8 +624,12 @@ def is_bootstrap_catalog_complete(graph_root: Path) -> bool:
         if title in MATRYCA_GENERATED_INDEX_TITLES:
             continue
         try:
-            content = read_graph_file_text(path, root, errors="replace")
+            content = read_graph_file_text(path, root)
             mtime_ns = path.stat().st_mtime_ns
+        except UnicodeDecodeError:
+            # Not valid UTF-8: such a page is never harvested into the catalog, so it cannot
+            # make the catalog incomplete.
+            continue
         except OSError:
             return False
         if not content.strip():

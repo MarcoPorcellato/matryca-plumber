@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import re
-import shutil
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from .markdown_blocks import atomic_write_bytes
+from .decode_exclusions import NonUtf8PageError, format_decode_detail, non_utf8_refusal_result
+from .markdown_blocks import atomic_write_bytes, backup_existing_page
 from .page_write_lock import page_rmw_lock
-from .path_sandbox import read_graph_file_text
+from .path_sandbox import read_graph_file_text, read_graph_page_text_for_write
 
 _BULLET = re.compile(r"^(\s*)[-*+]\s+")
 _LEGACY_ACTIVITY_HEADING = "## 🤖 Matryca Activity"
@@ -141,7 +141,13 @@ def scan_journal_tasks(
             continue
         report.files_scanned += 1
         try:
-            text = read_graph_file_text(path, root, errors="replace")
+            text = read_graph_file_text(path, root)
+        except UnicodeDecodeError as exc:
+            # Read-only report: a lossy decode would surface U+FFFD headlines as task text.
+            report.notes.append(
+                f"Skipped `{path.name}`: not valid UTF-8 ({format_decode_detail(exc)})."
+            )
+            continue
         except OSError as exc:
             report.notes.append(f"Could not read `{path}`: {exc}")
             continue
@@ -250,6 +256,11 @@ def _find_top_level_activity_line(lines: list[str]) -> int | None:
     return None
 
 
+def _non_utf8_refusal(rel: str, exc: NonUtf8PageError, *, dry_run: bool) -> dict[str, object]:
+    """Clear, content-free refusal for a journal that is not valid UTF-8 (no side effects)."""
+    return non_utf8_refusal_result(rel, exc, dry_run=dry_run)
+
+
 def upsert_matryca_activity_block(
     graph_root: str | Path,
     activity_line: str,
@@ -281,7 +292,10 @@ def upsert_matryca_activity_block(
     with page_rmw_lock(path):
         prev = ""
         if path.is_file():
-            prev = read_graph_file_text(path, root, errors="replace")
+            try:
+                prev = read_graph_page_text_for_write(path, root)
+            except NonUtf8PageError as exc:
+                return _non_utf8_refusal(rel, exc, dry_run=dry_run)
         cleaned = _strip_legacy_matryca_activity_sections(prev)
         lines = cleaned.splitlines() if cleaned else []
         idx = _find_top_level_activity_line(lines)
@@ -307,9 +321,14 @@ def upsert_matryca_activity_block(
 
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        if path.is_file():
-            shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
-        atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=root)
+        try:
+            # Re-check the bytes on disk before touching the backup (TOCTOU): a rejected
+            # write must neither overwrite an existing ``.bak`` nor replace the page.
+            if path.is_file():
+                backup_existing_page(path)
+            atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=root)
+        except NonUtf8PageError as exc:
+            return _non_utf8_refusal(rel, exc, dry_run=dry_run)
 
         return {
             "ok": True,
@@ -354,7 +373,10 @@ def append_journal_markdown_section(
     with page_rmw_lock(path):
         prev = ""
         if path.is_file():
-            prev = read_graph_file_text(path, root, errors="replace")
+            try:
+                prev = read_graph_page_text_for_write(path, root)
+            except NonUtf8PageError as exc:
+                return _non_utf8_refusal(rel, exc, dry_run=dry_run)
         new_text = prev.rstrip("\n") + ("\n\n" if prev.strip() else "") + section
 
         if dry_run:
@@ -371,9 +393,14 @@ def append_journal_markdown_section(
 
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        if path.is_file():
-            shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
-        atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=root)
+        try:
+            # Re-check the bytes on disk before touching the backup (TOCTOU): a rejected
+            # write must neither overwrite an existing ``.bak`` nor replace the page.
+            if path.is_file():
+                backup_existing_page(path)
+            atomic_write_bytes(path, new_text.encode("utf-8"), graph_root=root)
+        except NonUtf8PageError as exc:
+            return _non_utf8_refusal(rel, exc, dry_run=dry_run)
 
         return {
             "ok": True,
