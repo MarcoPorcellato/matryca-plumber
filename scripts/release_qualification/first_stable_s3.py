@@ -63,6 +63,34 @@ _EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 _CURRENT_PROFILE_SHA256 = "898c6520cd9154736de1176d218f8b9f1cbad5c479622219ce211379f432bc87"
 _CURRENT_DEPENDENCY_SHA256 = "052256da1f20179a693484b4605383ef7755364ca72669ba373df17b66afe2ac"
 _CURRENT_DEPENDENCY_COUNT = 70
+_BASELINE_EXPORT_SHA256 = {
+    "2.0.0": "9d5cab02a441c7dfaf9b305a80342b52073f017f2b28d3802007ad5230c2fe56",
+    "2.1.0a4": "6d138edc0b82853752d22f1f118b5a13d5b6517ef12677c00360e4a98de35ff0",
+}
+# Compact sorted dependency inventory pins exclude the Plumber distribution;
+# each baseline produced the same closure on both admitted CPython 3.12.16 hosts.
+_BASELINE_INVENTORY_PINS = {
+    "2.0.0": {
+        "linux-x86_64": (
+            80,
+            "a156012dee92af8ecb10c3d556d6a29a1e0eb61b69581d410f13cfa18dfc8b28",
+        ),
+        "macos-arm64": (
+            80,
+            "a156012dee92af8ecb10c3d556d6a29a1e0eb61b69581d410f13cfa18dfc8b28",
+        ),
+    },
+    "2.1.0a4": {
+        "linux-x86_64": (
+            70,
+            "5c944748539671e4687882c7568089e7a299b40e923018dd41dd33192c39474f",
+        ),
+        "macos-arm64": (
+            70,
+            "5c944748539671e4687882c7568089e7a299b40e923018dd41dd33192c39474f",
+        ),
+    },
+}
 _FIXTURE_SHA = hashlib.sha256(FIXTURE).hexdigest()
 
 
@@ -855,6 +883,38 @@ def _check_installed_receipt(
     )
 
 
+def _check_current_stage_inventory(inventory: dict[str, Any]) -> None:
+    """Pin a retained RC2 stage even when its later installed receipt is absent."""
+    dependencies = sorted(
+        (name, version) for name, version in inventory.items() if name != "matryca-plumber"
+    )
+    dependency_sha256 = hashlib.sha256(
+        json.dumps(dependencies, separators=(",", ":")).encode()
+    ).hexdigest()
+    _need(
+        inventory.get("matryca-plumber") == _RC
+        and len(dependencies) == _CURRENT_DEPENDENCY_COUNT
+        and dependency_sha256 == _CURRENT_DEPENDENCY_SHA256,
+        "independently pinned current RC2 stage inventory",
+    )
+
+
+def _check_baseline_stage_inventory(inventory: dict[str, Any], baseline: str, target: str) -> None:
+    expected_count, expected_sha256 = _BASELINE_INVENTORY_PINS[baseline][target]
+    dependencies = sorted(
+        (name, version) for name, version in inventory.items() if name != "matryca-plumber"
+    )
+    inventory_sha256 = hashlib.sha256(
+        json.dumps(dependencies, separators=(",", ":")).encode()
+    ).hexdigest()
+    _need(
+        inventory.get("matryca-plumber") == baseline
+        and len(dependencies) == expected_count
+        and inventory_sha256 == expected_sha256,
+        "independently pinned baseline stage inventory",
+    )
+
+
 def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
     baseline = _CASES[case]
     sdist = case == "clean-sdist"
@@ -955,11 +1015,13 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
                 selected["wheel_sha256"],
             )
             == (pin.commit, pin.tree, pin.wheel_name, pin.wheel_sha256)
-            and _hash_field(selected["export_sha256"])
+            and selected["export_sha256"] == _BASELINE_EXPORT_SHA256[baseline]
             and row["baseline_restored"] is True
             and stages["baseline"] == stages["rollback"],
             "restored baseline and RECORDs",
         )
+        _check_baseline_stage_inventory(stages["baseline"]["inventory"], baseline, target)
+        _check_baseline_stage_inventory(stages["rollback"]["inventory"], baseline, target)
 
 
 def _check_report(
@@ -1236,7 +1298,8 @@ def _check_failure_evidence(
         _check_sdist(row, f"current-{target}-cpython-{_PYTHON}-sdist", target, run)
         _need(completed >= 3, "sdist evidence follows builder completion")
     if "baseline" in row:
-        _need(baseline is not None, "baseline evidence belongs to transition case")
+        if baseline is None:
+            raise ValueError("Baseline evidence belongs to a transition case.")
         pin = BASELINES[baseline]
         selected = row["baseline"]
         _need(
@@ -1249,7 +1312,7 @@ def _check_failure_evidence(
                 selected["wheel_sha256"],
             )
             == (pin.commit, pin.tree, pin.wheel_name, pin.wheel_sha256)
-            and _hash_field(selected["export_sha256"])
+            and selected["export_sha256"] == _BASELINE_EXPORT_SHA256[baseline]
             and completed >= names.index("historical-export") + 1,
             "partial baseline evidence",
         )
@@ -1289,6 +1352,12 @@ def _check_failure_evidence(
         )
         endpoint = names.index(f"{name}-nested-read") + 1
         _need(completed >= endpoint, "stage evidence follows nested read")
+    if baseline is not None:
+        for name in ("baseline", "rollback"):
+            if name in stages:
+                _check_baseline_stage_inventory(stages[name]["inventory"], baseline, target)
+    if "rc2" in stages and "installed_rc2" not in row:
+        _check_current_stage_inventory(stages["rc2"]["inventory"])
     _check_probe_digests(row)
     if "installed_rc2" in row:
         _need(
@@ -1378,6 +1447,7 @@ def _check_partial_installed_evidence(row: dict[str, Any], target: str, case: st
         and receipt["schema_version"] == 1,
         "partial installed receipt",
     )
+    assert isinstance(installed, dict)  # Proven by the exact receipt check above.
     _check_installed_receipt(installed, kind, observed_os.lower(), machine, "partial")
     dependencies = installed["dependencies"]
     normalized = [(item["name"], item["version"]) for item in dependencies]

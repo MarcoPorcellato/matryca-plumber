@@ -85,7 +85,9 @@ def test_historical_lock_projects_only_native_hashed_closure() -> None:
 
 
 def test_sdist_case_records_exact_wheel_install_operations() -> None:
-    from scripts.release_qualification.first_stable_s3 import _case_operations
+    from scripts.release_qualification.first_stable_s3 import (
+        _case_operations,
+    )
 
     operations = _case_operations(None)
     assert operations[3:5] == ["install-locked-closure", "install-exact-wheel"]
@@ -146,8 +148,8 @@ def test_host_admission_requires_protected_rc2_branch(
         encoding="ascii",
     )
     monkeypatch.setattr(s3, "_hash", lambda _path: "a" * 64)
-    monkeypatch.setattr(s3.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(s3.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
     env = {
         "RUNNER_ENVIRONMENT": "github-hosted",
         "GITHUB_REPOSITORY": "MarcoPorcellato/matryca-plumber",
@@ -160,7 +162,7 @@ def test_host_admission_requires_protected_rc2_branch(
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_RUN_ID": "10",
     }
-    monkeypatch.setattr(s3.os, "environ", env)
+    monkeypatch.setattr("os.environ", env)
 
     assert s3._admit_host("linux-x86_64", runtime)["platform"] == "linux-x86_64"
 
@@ -234,7 +236,7 @@ def test_reports_reject_missing_or_mismatched_selected_verifier(
     env = {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "10"}
     if selected is not None:
         env["SELECTED_VERIFIER"] = selected
-    monkeypatch.setattr(s3.os, "environ", env)
+    monkeypatch.setattr("os.environ", env)
     called = False
 
     def should_not_verify(*_args: object, **_kwargs: object) -> None:
@@ -759,6 +761,53 @@ def _bind_probe_digests(row: dict[str, Any]) -> None:
             event["stdout_sha256"] = _probe_stdout_sha256(stage)
 
 
+def _baseline_inventory(baseline: str, current_packages: list[dict[str, str]]) -> dict[str, str]:
+    from scripts.release_qualification.first_stable_s3 import _BASELINE_INVENTORY_PINS
+
+    dependencies = {item["name"]: item["version"] for item in current_packages}
+    if baseline == "2.0.0":
+        dependencies.update(
+            {
+                "aiohttp": "3.14.3",
+                "anyio": "4.13.0",
+                "certifi": "2026.5.20",
+                "gitpython": "3.1.58",
+                "instructor": "1.12.0",
+                "logseq-matryca-parser": "1.7.1",
+                "mcp": "1.28.1",
+                "multidict": "6.7.1",
+                "openai": "1.109.1",
+                "pyjwt": "2.13.0",
+                "urllib3": "2.7.0",
+                "yarl": "1.24.2",
+            }
+        )
+        dependencies.update(
+            {
+                "cfgv": "3.5.0",
+                "diskcache": "5.6.3",
+                "distlib": "0.4.0",
+                "filelock": "3.29.0",
+                "identify": "2.6.19",
+                "nodeenv": "1.10.0",
+                "platformdirs": "4.9.6",
+                "pre-commit": "4.6.0",
+                "python-discovery": "1.3.1",
+                "virtualenv": "21.3.3",
+            }
+        )
+    else:
+        dependencies["logseq-matryca-parser"] = "1.9.0"
+    pairs = sorted(dependencies.items())
+    for count, expected_sha256 in _BASELINE_INVENTORY_PINS[baseline].values():
+        observed_sha256 = hashlib.sha256(
+            json.dumps(pairs, separators=(",", ":")).encode()
+        ).hexdigest()
+        assert len(pairs) == count
+        assert observed_sha256 == expected_sha256
+    return {"matryca-plumber": baseline, **dict(pairs)}
+
+
 def _example_sdist_report(
     sha: str, binding: dict[str, Any], export: str, fixture: str
 ) -> dict[str, Any]:
@@ -1018,7 +1067,10 @@ def _example_case_report(
     case: str, sha: str, binding: dict[str, Any], export: str, fixture: str
 ) -> dict[str, Any]:
     """Build one valid macOS PASS row for each workflow case."""
-    from scripts.release_qualification.first_stable_s3 import _case_operations
+    from scripts.release_qualification.first_stable_s3 import (
+        _BASELINE_EXPORT_SHA256,
+        _case_operations,
+    )
     from scripts.release_qualification.first_stable_s3_inputs import BASELINES
 
     row = _example_sdist_report(sha, binding, export, fixture)
@@ -1036,10 +1088,11 @@ def _example_case_report(
     baseline = {"from-stable": "2.0.0", "from-alpha": "2.1.0a4"}.get(case)
     if baseline is not None:
         pin = BASELINES[baseline]
-        parser = "1.7.1" if baseline == "2.0.0" else "1.9.0"
         stage = {
             "version": baseline,
-            "inventory": {"matryca-plumber": baseline, "logseq-matryca-parser": parser},
+            "inventory": _baseline_inventory(
+                baseline, row["installed_rc2"]["installed"]["dependencies"]
+            ),
             "fixture_sha256": fixture,
             "plumber_record_sha256": "d" * 64,
             "parser_record_sha256": "e" * 64,
@@ -1050,7 +1103,7 @@ def _example_case_report(
             "source_tree": pin.tree,
             "wheel_name": pin.wheel_name,
             "wheel_sha256": pin.wheel_sha256,
-            "export_sha256": "f" * 64,
+            "export_sha256": _BASELINE_EXPORT_SHA256[baseline],
         }
         row["baseline_restored"] = True
     row["operations"] = [_operation_event(name) for name in _case_operations(baseline)]
@@ -1058,10 +1111,22 @@ def _example_case_report(
     return row
 
 
-@pytest.mark.parametrize("mutation", [None, "missing", "record", "inventory"])
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        None,
+        "missing",
+        "record",
+        "inventory",
+        "empty-export-digest",
+        "arbitrary-export-digest",
+        "matching-inventory-drift",
+    ],
+)
 def test_transition_report_requires_actual_rollback(mutation: str | None) -> None:
     from scripts.release_qualification.first_stable_host import PINS
     from scripts.release_qualification.first_stable_s3 import (
+        _BASELINE_EXPORT_SHA256,
         _EXPORT,
         _FIXTURE_SHA,
         _check_report,
@@ -1083,7 +1148,7 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
             "source_tree": pin.tree,
             "wheel_name": pin.wheel_name,
             "wheel_sha256": pin.wheel_sha256,
-            "export_sha256": "9" * 64,
+            "export_sha256": _BASELINE_EXPORT_SHA256["2.0.0"],
         },
     )
     row["runtime"].update(
@@ -1099,7 +1164,9 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
     receipt["installed"].update(kind="wheel", operating_system="linux", architecture="x86_64")
     stage = {
         "version": "2.0.0",
-        "inventory": {"matryca-plumber": "2.0.0", "logseq-matryca-parser": "1.7.1"},
+        "inventory": _baseline_inventory(
+            "2.0.0", row["installed_rc2"]["installed"]["dependencies"]
+        ),
         "fixture_sha256": _FIXTURE_SHA,
         "plumber_record_sha256": "b" * 64,
         "parser_record_sha256": "c" * 64,
@@ -1134,10 +1201,88 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
         del row["stages"]["rollback"]
     elif mutation == "record":
         row["stages"]["rollback"]["parser_record_sha256"] = "d" * 64
-    else:
+    elif mutation == "inventory":
         row["stages"]["rollback"]["inventory"]["unused"] = "1.0"
+    elif mutation == "empty-export-digest":
+        row["baseline"]["export_sha256"] = hashlib.sha256(b"").hexdigest()
+    elif mutation == "arbitrary-export-digest":
+        row["baseline"]["export_sha256"] = "f" * 64
+    else:
+        for stage_name in ("baseline", "rollback"):
+            row["stages"][stage_name]["inventory"]["review-extra"] = "1.0"
     with pytest.raises(ValueError):
         _check_report(row, "from-stable", "linux-x86_64", sha, 10, fail_allowed=False)
+
+
+@pytest.mark.parametrize("mutation", [None, "empty-export-digest", "matching-inventory-drift"])
+def test_failed_transition_pins_baseline_export_and_inventory(mutation: str | None) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _BASELINE_EXPORT_SHA256,
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "from-stable", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    row.update(result="FAIL", stage="rollback-nested-read", failure_class="ValueError")
+    row.pop("baseline_restored")
+    row["stages"]["rollback"]["parser_record_sha256"] = "f" * 64
+    _bind_probe_digests(row)
+    if mutation == "empty-export-digest":
+        row["baseline"]["export_sha256"] = hashlib.sha256(b"").hexdigest()
+    elif mutation == "matching-inventory-drift":
+        for stage_name in ("baseline", "rollback"):
+            row["stages"][stage_name]["inventory"]["review-extra"] = "1.0"
+    if mutation is None:
+        assert row["baseline"]["export_sha256"] == _BASELINE_EXPORT_SHA256["2.0.0"]
+        _check_report(row, "from-stable", "macos-arm64", sha, 10, fail_allowed=True)
+        return
+    with pytest.raises(ValueError):
+        _check_report(row, "from-stable", "macos-arm64", sha, 10, fail_allowed=True)
+
+
+@pytest.mark.parametrize(
+    "mutation", [None, "missing-dependency", "wrong-version", "extra-dependency"]
+)
+def test_failed_rc2_stage_without_installed_receipt_requires_pinned_closure(
+    mutation: str | None,
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "clean-wheel", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    row.update(result="FAIL", stage="installed-contract-verification", failure_class="ValueError")
+    endpoint = next(
+        index + 1
+        for index, event in enumerate(row["operations"])
+        if event["name"] == "rc2-nested-read"
+    )
+    row["operations"] = row["operations"][:endpoint]
+    row.pop("installed_rc2")
+    inventory = row["stages"]["rc2"]["inventory"]
+    if mutation == "missing-dependency":
+        inventory.pop("aiohttp")
+    elif mutation == "wrong-version":
+        inventory["aiohttp"] = "3.14.3"
+    elif mutation == "extra-dependency":
+        inventory["review-extra"] = "1.0"
+    _bind_probe_digests(row)
+    if mutation is None:
+        _check_report(row, "clean-wheel", "macos-arm64", sha, 10, fail_allowed=True)
+        return
+    with pytest.raises(ValueError):
+        _check_report(row, "clean-wheel", "macos-arm64", sha, 10, fail_allowed=True)
 
 
 def test_s3_probe_output_requires_sorted_json_and_newline() -> None:
