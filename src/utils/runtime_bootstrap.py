@@ -3,7 +3,8 @@
 Provisioned on every Matryca Plumber startup (MCP lifespan, daemon, UI, CLI):
 
 - **Logs** — parent dirs for ``MATRYCA_PLUMBER_LOG_PATH`` and ``MATRYCA_LOGURU_LOG_PATH``
-  (default: repo ``logs/``).
+  (default: ``~/.matryca/logs/``). Filesystem failures provisioning log directories
+  are reported to stderr. Log path and graph write policy errors stop bootstrap.
 - **L1** — ``<parent-of-vault>/matryca-l1/`` with ``README.md`` + ``session-rules.md`` when empty.
 - **Graph** — ``.matryca_semantic_cache/``, ``templates/`` (or ``templates_subdir`` from wiki YAML).
 - **Wiki config** — ``matryca-wiki.yml`` seeded from ``matryca-wiki.example.yml`` when missing.

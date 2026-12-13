@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..daemon.config_layer import inject_identity_into_system_prompt
 from ..graph.insights.prompts import InsightsPromptBuilder
+from ..graph.safety.write_policy import GraphReadOnlyError
 from ..utils.agent_debug_log import agent_debug_log, completion_usage_tokens
 from ..utils.json_repair import (
     collapse_all_degenerate_llm_runs,
@@ -308,6 +309,11 @@ class _ProbeModel(BaseModel):
     ok: bool = True
 
 
+def _is_errnoless_oserror(exc: BaseException) -> bool:
+    """True for an OSError without errno (the journal's re-raise contract)."""
+    return isinstance(exc, OSError) and exc.errno is None
+
+
 class AdaptiveStructuredOutputEngine:
     """Capability probe + dual-path structured completions."""
 
@@ -529,6 +535,7 @@ class AdaptiveStructuredOutputEngine:
                     "message_count": len(working_messages),
                 },
             )
+            completion_done = False
             try:
                 parsed, completion = instructor_client.chat.completions.create_with_completion(
                     model=client.model,
@@ -537,6 +544,7 @@ class AdaptiveStructuredOutputEngine:
                     max_retries=1,
                     **_structured_completion_kwargs(model=client.model),
                 )
+                completion_done = True
                 if use_history:
                     client._append_execution_turn(prompt, parsed.model_dump_json())
                 if stateless:
@@ -553,6 +561,10 @@ class AdaptiveStructuredOutputEngine:
                 )
                 client._apply_thermal_after_completion(thermal_profile)
                 return finalized
+            except GraphReadOnlyError:
+                # Journal policy refusal after a successful completion: never retry
+                # (that would re-call the model and count its tokens again).
+                raise
             except ValidationError as exc:
                 last_error = str(exc)
                 agent_debug_log(
@@ -563,6 +575,10 @@ class AdaptiveStructuredOutputEngine:
                 )
                 working_messages = append_correction_turn(working_messages, error=last_error)
             except Exception as exc:  # noqa: BLE001 - try raw JSON salvage
+                if completion_done and _is_errnoless_oserror(exc):
+                    # Journal contract error (TokenLogger re-raises errno-less OSError)
+                    # after a successful completion: no salvage, no second model call.
+                    raise
                 last_error = str(exc)
                 agent_debug_log(
                     location="llm_client.py:_path_b_completion",
@@ -575,6 +591,7 @@ class AdaptiveStructuredOutputEngine:
                         working_messages,
                         thermal_profile=thermal_profile,
                     )
+                    completion_done = True
                     agent_debug_log(
                         location="llm_client.py:_path_b_completion",
                         message="raw salvage before parse_llm_json",
@@ -604,7 +621,11 @@ class AdaptiveStructuredOutputEngine:
                     )
                     client._apply_thermal_after_completion(thermal_profile)
                     return finalized
+                except GraphReadOnlyError:
+                    raise
                 except (ValidationError, Exception) as inner_exc:  # noqa: BLE001
+                    if completion_done and _is_errnoless_oserror(inner_exc):
+                        raise
                     last_error = str(inner_exc)
                     working_messages = append_correction_turn(
                         working_messages,
