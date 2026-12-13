@@ -89,14 +89,14 @@ def non_utf8_page_error(path: str | Path, exc: UnicodeDecodeError) -> NonUtf8Pag
 def non_utf8_refusal_result(rel: str, exc: NonUtf8PageError, *, dry_run: bool) -> dict[str, object]:
     """Clear, content-free MCP result for a mutation refused because a page is not valid UTF-8.
 
-    The refusal happens before any side effect: no page write, no ``.bak``, no derived page.
+    A late refusal can follow a successful backup or an earlier write to another file.
     """
     return {
         "ok": False,
         "code": "non_utf8_page",
         "hint": (
-            f"`{rel}` is not valid UTF-8 ({exc.exclusion.detail}). Nothing was written and no "
-            "backup was touched. Re-save the page as UTF-8 and retry."
+            f"Page write refused: `{rel}` is not valid UTF-8 ({exc.exclusion.detail}). "
+            "Check the page and any existing backup before saving as UTF-8 and retrying."
         ),
         "dry_run": dry_run,
         "relative_path": rel,

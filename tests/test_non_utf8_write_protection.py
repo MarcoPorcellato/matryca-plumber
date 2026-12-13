@@ -443,7 +443,40 @@ def test_mcp_append_journal_refuses_without_side_effects(graph: Path, kind: str)
         )
     )
     assert result["ok"] is False and result["code"] == "non_utf8_page"
+    assert "write refused" in str(result["hint"])
+    assert "backup was touched" not in str(result["hint"])
     assert tree(graph) == before
+
+
+def test_mcp_append_journal_refusal_after_backup(
+    graph: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.agent.dispatch_mutate_handlers import dispatch_mutate_target
+    from src.graph.markdown_blocks import backup_existing_page
+
+    journal = graph / JOURNAL_REL
+    original = journal.read_bytes()
+    bak = journal.with_suffix(".md.bak")
+    bak.write_bytes(b"- older backup\n")
+    external = encode_page("invalid_utf8")
+
+    def backup_then_swap(path: Path) -> Path:
+        saved = backup_existing_page(path)
+        path.write_bytes(external)
+        return saved
+
+    monkeypatch.setattr("src.graph.journal_task_scan.backup_existing_page", backup_then_swap)
+    result = asyncio.run(
+        dispatch_mutate_target(
+            "append_journal", "", json.dumps({"markdown_body": "- appended", "dry_run": False})
+        )
+    )
+    assert result["ok"] is False and result["code"] == "non_utf8_page"
+    assert journal.read_bytes() == external
+    assert bak.read_bytes() == original
+    hint = str(result["hint"])
+    assert "write refused" in hint and "UTF-8" in hint
+    assert "Nothing was written" not in hint and "no backup was touched" not in hint
 
 
 @pytest.mark.parametrize("kind", BAD_KINDS)
