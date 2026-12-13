@@ -329,3 +329,59 @@ def test_path_b_journal_policy_error_is_not_retried_or_double_counted(
     assert info.value is original
     assert calls == ["instructor"]
     assert logger.session_prompt_tokens == 11
+
+
+def _post_success_journal_oserror(monkeypatch: pytest.MonkeyPatch, logger: TokenLogger) -> OSError:
+    original = OSError("journal broken")
+    assert original.errno is None
+
+    def broken() -> None:
+        raise original
+
+    monkeypatch.setattr(logger, "_prepare_log_append", broken)
+    return original
+
+
+def test_path_b_errnoless_journal_oserror_is_not_retried_or_double_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = TokenLogger(log_path=tmp_path / "ops.log")
+    original = _post_success_journal_oserror(monkeypatch, logger)
+    client, calls = _path_b_client(logger, monkeypatch)
+    with pytest.raises(OSError) as info:
+        client._completion_with_structured_output(
+            prompt="p",
+            response_model=SemanticIndexResult,
+            system_prompt="s",
+            stateless=True,
+            telemetry_target="Page",
+            telemetry_operation="Concept Indexing",
+        )
+    assert info.value is original
+    assert calls == ["instructor"]
+    assert logger.session_prompt_tokens == 11
+    assert logger.session_completion_tokens == 5
+
+
+def test_index_page_errnoless_journal_oserror_is_not_masked_or_double_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = TokenLogger(log_path=tmp_path / "ops.log")
+    original = _post_success_journal_oserror(monkeypatch, logger)
+    client = daemon_llm_client.InstructorLLMClient(
+        base_url="http://127.0.0.1:9", api_key="test", model="test", token_logger=logger
+    )
+    completion = SimpleNamespace(usage=SimpleNamespace(prompt_tokens=11, completion_tokens=5))
+    calls: list[bool] = []
+
+    def fake_completion(*args: Any, **kwargs: Any) -> tuple[SemanticIndexResult, object]:
+        calls.append(True)
+        return SemanticIndexResult(summary="ok"), completion
+
+    monkeypatch.setattr(client, "_completion_with_structured_output", fake_completion)
+    with pytest.raises(OSError) as info:
+        client.index_page("Demo Page", "- bullet\n")
+    assert info.value is original
+    assert len(calls) == 1
+    assert logger.session_prompt_tokens == 11
+    assert logger.session_completion_tokens == 5
