@@ -185,7 +185,9 @@ def test_host_admission_requires_protected_rc2_branch(
 @pytest.mark.parametrize("invalid_report", [False, True])
 def test_macos_report_admission_uses_four_case_order(tmp_path: Path, invalid_report: bool) -> None:
     from scripts.release_qualification.first_stable_host import PINS
-    from scripts.release_qualification.first_stable_s3 import verify_reports
+    from scripts.release_qualification.first_stable_s3 import _S3_TOOLCHAIN_PINS, verify_reports
+
+    executable_sha256, uv_sha256 = _S3_TOOLCHAIN_PINS["macos-arm64"]
 
     reports = tmp_path / "reports"
     reports.mkdir()
@@ -208,10 +210,10 @@ def test_macos_report_admission_uses_four_case_order(tmp_path: Path, invalid_rep
             "implementation": "CPython",
             "platform": "macos-arm64",
             "version": "3.12.16",
-            "executable_sha256": "b" * 64,
+            "executable_sha256": executable_sha256,
             "cleanup": "verified",
         },
-        "uv_sha256": "c" * 64,
+        "uv_sha256": uv_sha256,
         "result": "FAIL",
         "stage": "installer-version",
         "failure_class": "ValueError",
@@ -303,6 +305,7 @@ def test_case_persists_filtered_public_fetch_diagnostic(
     from scripts.release_qualification.first_stable_host import PINS
 
     root = tmp_path.resolve()
+    uv_sha256 = s3._S3_TOOLCHAIN_PINS["linux-x86_64"][1]
     uv = root / "uv"
     uv.write_bytes(b"installer")
     monkeypatch.setattr(
@@ -313,9 +316,10 @@ def test_case_persists_filtered_public_fetch_diagnostic(
             "GITHUB_SHA": "a" * 40,
             "GITHUB_RUN_ID": "10",
             "GITHUB_RUN_ATTEMPT": "1",
-            "S3_UV_SHA256": hashlib.sha256(b"installer").hexdigest(),
+            "S3_UV_SHA256": uv_sha256,
         },
     )
+    monkeypatch.setattr(s3, "_hash", lambda _path: uv_sha256)
     monkeypatch.setattr(os, "umask", lambda _mode: 0)
     monkeypatch.setattr(s3, "_disk", lambda _root: None)
     monkeypatch.setattr(
@@ -326,7 +330,7 @@ def test_case_persists_filtered_public_fetch_diagnostic(
             "implementation": "CPython",
             "platform": target,
             "version": "3.12.16",
-            "executable_sha256": "b" * 64,
+            "executable_sha256": s3._S3_TOOLCHAIN_PINS[target][0],
             "cleanup": "verified",
         },
     )
@@ -828,7 +832,10 @@ def _example_sdist_report(
         _BUILDER_SETUPTOOLS_VERSION,
         _CURRENT_DEPENDENCY_SHA256,
         _CURRENT_PROFILE_SHA256,
+        _S3_TOOLCHAIN_PINS,
     )
+
+    executable_sha256, uv_sha256 = _S3_TOOLCHAIN_PINS["macos-arm64"]
 
     packages = [
         {"name": name, "version": version}
@@ -916,9 +923,9 @@ def _example_sdist_report(
         "build_lock_sha256": _BUILDER_LOCK,
         "python_implementation": "CPython",
         "python_version": "3.12.16",
-        "python_executable_sha256": "4" * 64,
+        "python_executable_sha256": executable_sha256,
         "uv_version": "0.12.19",
-        "uv_sha256": "5" * 64,
+        "uv_sha256": uv_sha256,
         "target_os": "macos",
         "target_architecture": "arm64",
     }
@@ -966,10 +973,10 @@ def _example_sdist_report(
             "implementation": "CPython",
             "platform": "macos-arm64",
             "version": "3.12.16",
-            "executable_sha256": "4" * 64,
+            "executable_sha256": executable_sha256,
             "cleanup": "verified",
         },
-        "uv_sha256": "5" * 64,
+        "uv_sha256": uv_sha256,
         "operations": [
             _operation_event(name)
             for name in (
@@ -1118,6 +1125,80 @@ def _example_case_report(
     return row
 
 
+def _retarget_wheel_report(row: dict[str, Any], target: str) -> None:
+    from scripts.release_qualification.first_stable_host import HOSTS, PINS
+    from scripts.release_qualification.first_stable_s3 import _S3_TOOLCHAIN_PINS
+
+    observed_os, architecture = HOSTS[target]
+    executable_sha256, uv_sha256 = _S3_TOOLCHAIN_PINS[target]
+    row["target"] = target
+    row["runtime"].update(
+        archive_sha256=PINS[target, "3.12.16"].sha256,
+        platform=target,
+        executable_sha256=executable_sha256,
+    )
+    row["uv_sha256"] = uv_sha256
+    row["installed_rc2"]["row_key"] = f"current-{target}-cpython-3.12.16-wheel"
+    row["installed_rc2"]["installed"].update(
+        operating_system=observed_os.lower(), architecture=architecture
+    )
+
+
+def _mark_contract_verification_failure(row: dict[str, Any]) -> None:
+    endpoint = next(
+        index + 1
+        for index, event in enumerate(row["operations"])
+        if event["name"] == "rc2-nested-read"
+    )
+    row.update(
+        result="FAIL",
+        stage="installed-contract-verification",
+        failure_class="ValueError",
+    )
+    row["operations"] = row["operations"][:endpoint]
+    row["stages"].pop("rollback", None)
+    row.pop("baseline_restored", None)
+
+
+def _mark_install_failure(row: dict[str, Any], exit_code: int = 1) -> None:
+    index = next(
+        index
+        for index, event in enumerate(row["operations"])
+        if event["name"] == "install-exact-wheel"
+    )
+    row.update(result="FAIL", stage="install-exact-wheel", failure_class="ValueError")
+    row["operations"] = row["operations"][: index + 1]
+    row["operations"][-1]["exit"] = exit_code
+    row["stages"].pop("rc2", None)
+    row.pop("installed_rc2", None)
+
+
+def _write_example_report_set(
+    reports: Path, outcome: str, mutation: tuple[str, str] | None = None
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _CASES,
+        _EXPORT,
+        _FIXTURE_SHA,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    for index, case in enumerate(_CASES):
+        row = _example_case_report(
+            case, sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+        )
+        if outcome == "failure" and index == len(_CASES) - 1:
+            _mark_contract_verification_failure(row)
+        if mutation is not None and case == mutation[0]:
+            field = mutation[1]
+            if field == "uv_sha256":
+                row[field] = "f" * 64
+            else:
+                row["runtime"]["executable_sha256"] = "f" * 64
+        (reports / f"{case}.json").write_text(json.dumps(row), encoding="ascii")
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
@@ -1136,6 +1217,7 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
         _BASELINE_EXPORT_SHA256,
         _EXPORT,
         _FIXTURE_SHA,
+        _S3_TOOLCHAIN_PINS,
         _check_report,
     )
     from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING, BASELINES
@@ -1158,9 +1240,13 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
             "export_sha256": _BASELINE_EXPORT_SHA256["2.0.0"],
         },
     )
+    executable_sha256, uv_sha256 = _S3_TOOLCHAIN_PINS["linux-x86_64"]
     row["runtime"].update(
-        platform="linux-x86_64", archive_sha256=PINS["linux-x86_64", "3.12.16"].sha256
+        platform="linux-x86_64",
+        archive_sha256=PINS["linux-x86_64", "3.12.16"].sha256,
+        executable_sha256=executable_sha256,
     )
+    row["uv_sha256"] = uv_sha256
     receipt = row["installed_rc2"]
     receipt["row_key"] = "current-linux-x86_64-cpython-3.12.16-wheel"
     receipt["original_artifact"] = {
@@ -1458,4 +1544,223 @@ def test_operation_failure_without_child_event_is_incomplete(
         row["stages"].clear()
 
     with pytest.raises(ValueError):
+        _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=True)
+
+
+@pytest.mark.parametrize(
+    ("target", "field", "expected_executable", "expected_uv"),
+    [
+        (
+            "linux-x86_64",
+            "uv_sha256",
+            "138937d12d15e660ae7e687a6e2f3c2a06780ceef6400209d45018630dc1667d",
+            "242e462a63f5a3c0421d68557006193ecbfb61321cba0fe8542213ac62d92563",
+        ),
+        (
+            "linux-x86_64",
+            "runtime.executable_sha256",
+            "138937d12d15e660ae7e687a6e2f3c2a06780ceef6400209d45018630dc1667d",
+            "242e462a63f5a3c0421d68557006193ecbfb61321cba0fe8542213ac62d92563",
+        ),
+        (
+            "macos-arm64",
+            "uv_sha256",
+            "54788b15120aa4f534da3f59b59f46658a9bfdc3d3d9c8b3af1459002e307c90",
+            "1bd368f1bdd1fc4067a9f9d5d7394363e83490e47c86b26056760abe1c4155fb",
+        ),
+        (
+            "macos-arm64",
+            "runtime.executable_sha256",
+            "54788b15120aa4f534da3f59b59f46658a9bfdc3d3d9c8b3af1459002e307c90",
+            "1bd368f1bdd1fc4067a9f9d5d7394363e83490e47c86b26056760abe1c4155fb",
+        ),
+    ],
+)
+def test_s3_reports_pin_target_specific_runtime_and_uv(
+    target: str, field: str, expected_executable: str, expected_uv: str
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EXPORT,
+        _FIXTURE_SHA,
+        _S3_TOOLCHAIN_PINS,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    assert _S3_TOOLCHAIN_PINS[target] == (expected_executable, expected_uv)
+    sha = "a" * 40
+    row = _example_case_report(
+        "clean-wheel", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    _retarget_wheel_report(row, target)
+    _check_report(row, "clean-wheel", target, sha, 10, fail_allowed=False)
+    if field == "uv_sha256":
+        row[field] = "f" * 64
+    else:
+        row["runtime"]["executable_sha256"] = "f" * 64
+    with pytest.raises(ValueError):
+        _check_report(row, "clean-wheel", target, sha, 10, fail_allowed=False)
+
+
+@pytest.mark.parametrize("target", ["linux-x86_64", "macos-arm64"])
+@pytest.mark.parametrize("field", ["uv_sha256", "runtime.executable_sha256"])
+@pytest.mark.parametrize("outcome", ["PASS", "FAIL"])
+def test_s3_report_rejects_empty_job_identity_digest(target: str, field: str, outcome: str) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EMPTY_SHA256,
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "clean-wheel", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    _retarget_wheel_report(row, target)
+    if outcome == "FAIL":
+        _mark_install_failure(row)
+    if field == "uv_sha256":
+        row[field] = _EMPTY_SHA256
+    else:
+        row["runtime"]["executable_sha256"] = _EMPTY_SHA256
+    with pytest.raises(ValueError):
+        _check_report(row, "clean-wheel", target, sha, 10, fail_allowed=outcome == "FAIL")
+
+
+@pytest.mark.parametrize(
+    ("target", "lower_bound"),
+    [("linux-x86_64", -64), ("macos-arm64", -31)],
+)
+@pytest.mark.parametrize(
+    ("exit_kind", "allowed"),
+    [
+        ("minimum", True),
+        ("maximum", True),
+        ("below-minimum", False),
+        ("large-negative", False),
+        ("above-maximum", False),
+        ("large-positive", False),
+        ("boolean", False),
+    ],
+)
+def test_s3_subprocess_exit_codes_match_posix_target_bounds(
+    target: str, lower_bound: int, exit_kind: str, allowed: bool
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "clean-wheel", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    _retarget_wheel_report(row, target)
+    exit_code = {
+        "minimum": lower_bound,
+        "maximum": 255,
+        "below-minimum": lower_bound - 1,
+        "large-negative": -9_999_999,
+        "above-maximum": 256,
+        "large-positive": 9_999_999,
+        "boolean": 1,
+    }[exit_kind]
+    _mark_install_failure(row, exit_code)
+    if exit_kind == "boolean":
+        row["operations"][-1]["exit"] = True
+
+    if allowed:
+        _check_report(row, "clean-wheel", target, sha, 10, fail_allowed=True)
+    else:
+        with pytest.raises(ValueError):
+            _check_report(row, "clean-wheel", target, sha, 10, fail_allowed=True)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "mutation", "allowed"),
+    [
+        ("success", None, True),
+        ("failure", None, True),
+        ("success", ("clean-sdist", "uv_sha256"), False),
+        ("failure", ("clean-wheel", "runtime.executable_sha256"), False),
+    ],
+)
+def test_verify_reports_accepts_complete_or_mixed_prefix_with_exact_identity(
+    tmp_path: Path,
+    outcome: str,
+    mutation: tuple[str, str] | None,
+    allowed: bool,
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import verify_reports
+
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    _write_example_report_set(reports, outcome, mutation)
+    if allowed:
+        verify_reports(reports, "macos-arm64", outcome, "a" * 40, 10)
+    else:
+        with pytest.raises(ValueError):
+            verify_reports(reports, "macos-arm64", outcome, "a" * 40, 10)
+
+
+@pytest.mark.parametrize("field", ["record_sha256", "resource_sha256"])
+def test_pass_installed_receipt_rejects_empty_record_and_resource_digest(field: str) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EMPTY_SHA256,
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "clean-wheel", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    _check_report(row, "clean-wheel", "macos-arm64", sha, 10, fail_allowed=False)
+    row["installed_rc2"]["installed"][field] = _EMPTY_SHA256
+    with pytest.raises(ValueError):
+        _check_report(row, "clean-wheel", "macos-arm64", sha, 10, fail_allowed=False)
+
+
+@pytest.mark.parametrize("field", ["record_sha256", "resource_sha256"])
+def test_transition_fail_retains_valid_receipt_before_rollback_and_rejects_empty_digest(
+    field: str,
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EMPTY_SHA256,
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "from-stable", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    _mark_contract_verification_failure(row)
+    _check_report(row, "from-stable", "macos-arm64", sha, 10, fail_allowed=True)
+    row["installed_rc2"]["installed"][field] = _EMPTY_SHA256
+    with pytest.raises(ValueError):
+        _check_report(row, "from-stable", "macos-arm64", sha, 10, fail_allowed=True)
+
+
+@pytest.mark.parametrize("case", ["clean-wheel", "clean-sdist"])
+def test_clean_contract_failure_cannot_retain_installed_receipt(case: str) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(case, sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA)
+    _mark_contract_verification_failure(row)
+    with pytest.raises(ValueError, match="clean contract failure precedes installed receipt"):
         _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=True)

@@ -58,6 +58,22 @@ _BUILDER_PACKAGES = [
 _CASES = {"clean-wheel": None, "clean-sdist": None, "from-stable": "2.0.0", "from-alpha": "2.1.0a4"}
 _SHA = re.compile(r"[0-9a-f]{64}")
 _EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+# Pinned by qualified current CPython 3.12.16 sdist receipts (run 49114237332,
+# attempt 1); Python archive digests match the admitted host pins.
+_S3_TOOLCHAIN_PINS: dict[str, tuple[str, str]] = {
+    "linux-x86_64": (
+        "138937d12d15e660ae7e687a6e2f3c2a06780ceef6400209d45018630dc1667d",
+        "242e462a63f5a3c0421d68557006193ecbfb61321cba0fe8542213ac62d92563",
+    ),
+    "macos-arm64": (
+        "54788b15120aa4f534da3f59b59f46658a9bfdc3d3d9c8b3af1459002e307c90",
+        "1bd368f1bdd1fc4067a9f9d5d7394363e83490e47c86b26056760abe1c4155fb",
+    ),
+}
+_POSIX_EXIT_BOUNDS: dict[str, tuple[int, int]] = {
+    "linux-x86_64": (-64, 255),
+    "macos-arm64": (-31, 255),
+}
 # Independently pinned from the four current CPython 3.12.16 RC2 receipts and
 # rederived from their immutable release inputs at RC_COMMIT.
 _CURRENT_PROFILE_SHA256 = "898c6520cd9154736de1176d218f8b9f1cbad5c479622219ce211379f432bc87"
@@ -841,6 +857,7 @@ def _check_installed_receipt(
         and installed["location_class"] == "isolated-venv-site-packages"
         and installed["windows_launcher"] is None
         and installed["tck_outcomes"] == ["PASS"] * 3
+        and all(installed[name] != _EMPTY_SHA256 for name in ("record_sha256", "resource_sha256"))
         and all(
             _hash_field(installed[name])
             for name in ("record_sha256", "resource_sha256", "dependency_sha256")
@@ -1027,6 +1044,8 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
 def _check_report(
     row: dict[str, Any], case: str, target: str, verifier: str, run: int, *, fail_allowed: bool
 ) -> None:
+    expected_executable_sha256, expected_uv_sha256 = _S3_TOOLCHAIN_PINS[target]
+    exit_min, exit_max = _POSIX_EXIT_BOUNDS[target]
     common = {
         "schema_version": 1,
         "producer_commit": RC_COMMIT,
@@ -1054,8 +1073,8 @@ def _check_report(
         and all(type(row.get(key)) is type(val) and row[key] == val for key, val in common.items())
         and required.issubset(row)
         and set(row).issubset(required | evidence | {"failure_class", "acquisition_diagnostic"})
-        and _hash_field(row["uv_sha256"]),
-        "closed identity and path-free schema",
+        and row["uv_sha256"] == expected_uv_sha256,
+        "closed identity, pinned installer, and path-free schema",
     )
     runtime = row["runtime"]
     _need(
@@ -1073,7 +1092,7 @@ def _check_report(
         and runtime["platform"] == target
         and runtime["version"] == _PYTHON
         and runtime["cleanup"] == "verified"
-        and _hash_field(runtime["executable_sha256"]),
+        and runtime["executable_sha256"] == expected_executable_sha256,
         "runtime identity and verified cleanup",
     )
     passing = row["result"] == "PASS"
@@ -1096,6 +1115,7 @@ def _check_report(
             set(event) == {"name", "exit", "cleanup", "stdout_sha256"}
             and event["cleanup"] == "verified"
             and type(event["exit"]) is int
+            and exit_min <= event["exit"] <= exit_max
             and (
                 _hash_field(event["stdout_sha256"])
                 and (event["exit"] != 0 or event["stdout_sha256"] != _EMPTY_SHA256)
@@ -1356,6 +1376,8 @@ def _check_failure_evidence(
     if "rc2" in stages and "installed_rc2" not in row:
         _check_current_stage_inventory(stages["rc2"]["inventory"])
     _check_probe_digests(row)
+    if stage_name == "installed-contract-verification" and baseline is None:
+        _need("installed_rc2" not in row, "clean contract failure precedes installed receipt")
     if "installed_rc2" in row:
         _need(
             "rc2" in stages and "binding" in row,
