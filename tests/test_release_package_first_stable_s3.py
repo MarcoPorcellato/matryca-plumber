@@ -580,12 +580,14 @@ def test_workflow_checks_real_report_before_upload(
             row["stage"] = "rollback-nested-read"
             row["failure_class"] = "ValueError"
             row["stages"]["rollback"]["parser_record_sha256"] = "a" * 64
+            _bind_probe_digests(row)
         if mutation == "rollback-record-mismatch":
             row["result"] = "FAIL"
             row["stage"] = "rollback-nested-read"
             row["failure_class"] = "ValueError"
             row["stages"]["rollback"]["parser_record_sha256"] = "a" * 64
             row.pop("baseline_restored")
+            _bind_probe_digests(row)
         if mutation == "early-binding":
             row["result"] = "FAIL"
             row["stage"] = "installer-version"
@@ -745,6 +747,18 @@ def _operation_event(name: str, *, exit_code: int = 0) -> dict[str, Any]:
     }
 
 
+def _bind_probe_digests(row: dict[str, Any]) -> None:
+    from scripts.release_qualification.first_stable_s3 import _probe_stdout_sha256
+
+    for event in row["operations"]:
+        if not event["name"].endswith("-nested-read"):
+            continue
+        stage_name = event["name"][: -len("-nested-read")]
+        stage = row["stages"].get(stage_name)
+        if stage is not None:
+            event["stdout_sha256"] = _probe_stdout_sha256(stage)
+
+
 def _example_sdist_report(
     sha: str, binding: dict[str, Any], export: str, fixture: str
 ) -> dict[str, Any]:
@@ -755,10 +769,92 @@ def _example_sdist_report(
         _BUILDER_LOCK,
         _BUILDER_PACKAGES,
         _BUILDER_RECIPE,
+        _BUILDER_SETUPTOOLS_VERSION,
+        _CURRENT_DEPENDENCY_SHA256,
+        _CURRENT_PROFILE_SHA256,
     )
 
-    parser = "logseq-matryca-parser"
-    packages = [{"name": parser, "version": "1.11.4"}]
+    packages = [
+        {"name": name, "version": version}
+        for name, version in (
+            ("aiohappyeyeballs", "2.6.2"),
+            ("aiohttp", "3.14.4"),
+            ("aiosignal", "1.4.0"),
+            ("annotated-doc", "0.0.4"),
+            ("annotated-types", "0.7.0"),
+            ("anyio", "4.14.2"),
+            ("attrs", "26.1.0"),
+            ("certifi", "2026.10.19"),
+            ("cffi", "2.0.0"),
+            ("charset-normalizer", "3.4.7"),
+            ("click", "8.4.1"),
+            ("cryptography", "50.0.0"),
+            ("distro", "1.9.0"),
+            ("docstring-parser", "0.18.0"),
+            ("edn-format", "0.7.5"),
+            ("fastapi", "0.136.3"),
+            ("frozenlist", "1.8.0"),
+            ("gitdb", "4.0.12"),
+            ("gitpython", "3.2.1"),
+            ("h11", "0.16.0"),
+            ("httpcore", "1.0.9"),
+            ("httpx", "0.28.1"),
+            ("httpx-sse", "0.4.3"),
+            ("idna", "3.18"),
+            ("ijson", "3.5.0"),
+            ("instructor", "1.15.0"),
+            ("jinja2", "3.1.6"),
+            ("jiter", "0.10.0"),
+            ("jsonschema", "4.26.0"),
+            ("jsonschema-specifications", "2025.9.1"),
+            ("logseq-matryca-parser", "1.11.4"),
+            ("loguru", "0.7.3"),
+            ("markdown-it-py", "4.2.0"),
+            ("markupsafe", "3.0.3"),
+            ("mcp", "1.30.0"),
+            ("mdurl", "0.1.2"),
+            ("multidict", "6.9.1"),
+            ("openai", "2.54.0"),
+            ("packaging", "25.0"),
+            ("ply", "3.11"),
+            ("propcache", "0.5.2"),
+            ("pycparser", "3.0"),
+            ("pydantic", "2.13.4"),
+            ("pydantic-core", "2.46.4"),
+            ("pydantic-settings", "2.14.2"),
+            ("pygments", "2.20.0"),
+            ("pyjwt", "2.15.0"),
+            ("pyrfc3339", "2.1.0"),
+            ("python-dotenv", "1.2.2"),
+            ("python-multipart", "0.0.32"),
+            ("pytz", "2026.2"),
+            ("pyyaml", "6.0.3"),
+            ("referencing", "0.37.0"),
+            ("requests", "2.34.2"),
+            ("rich", "13.9.4"),
+            ("rpds-py", "0.30.0"),
+            ("shellingham", "1.5.4"),
+            ("smmap", "5.0.3"),
+            ("sniffio", "1.3.1"),
+            ("sse-starlette", "3.4.4"),
+            ("starlette", "1.3.1"),
+            ("tenacity", "9.1.4"),
+            ("tqdm", "4.67.3"),
+            ("typer", "0.25.1"),
+            ("typing-extensions", "4.15.0"),
+            ("typing-inspection", "0.4.2"),
+            ("urllib3", "2.8.0"),
+            ("uvicorn", "0.47.0"),
+            ("watchdog", "6.0.0"),
+            ("yarl", "1.25.1"),
+        )
+    ]
+    dependency_sha256 = hashlib.sha256(
+        json.dumps(
+            [(item["name"], item["version"]) for item in packages], separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+    assert dependency_sha256 == _CURRENT_DEPENDENCY_SHA256
     record = "b" * 64
     native = {
         "build_lock_sha256": _BUILDER_LOCK,
@@ -794,7 +890,7 @@ def _example_sdist_report(
         "packages_sha256": digest(_BUILDER_PACKAGES),
         "provisioning_evidence_sha256": digest(provisioning),
     }
-    return {
+    row = {
         "schema_version": 1,
         "producer_commit": binding["source_commit"],
         "producer_tree": binding["source_tree"],
@@ -834,7 +930,10 @@ def _example_sdist_report(
         "stages": {
             "rc2": {
                 "version": "2.1.0rc2",
-                "inventory": {"matryca-plumber": "2.1.0rc2", parser: "1.11.4"},
+                "inventory": {
+                    "matryca-plumber": "2.1.0rc2",
+                    **{item["name"]: item["version"] for item in packages},
+                },
                 "fixture_sha256": fixture,
                 "plumber_record_sha256": record,
                 "parser_record_sha256": "c" * 64,
@@ -842,7 +941,7 @@ def _example_sdist_report(
         },
         "binding": binding,
         "locked_export_sha256": export,
-        "profile_sha256": "f" * 64,
+        "profile_sha256": _CURRENT_PROFILE_SHA256,
         "sdist_build": {
             "provisioning": provisioning,
             "descriptor": descriptor,
@@ -854,12 +953,15 @@ def _example_sdist_report(
                 "wheel_sha256": "e" * 64,
                 "wheel_size": 1,
                 "backend": "setuptools.build_meta",
-                "backend_version": "84.1.0",
+                "backend_version": _BUILDER_SETUPTOOLS_VERSION,
                 "static_requirement_records": [
                     {
                         "expression": "setuptools>=61",
                         "marker_applicable": True,
-                        "satisfier": {"name": "setuptools", "version": "84.1.0"},
+                        "satisfier": {
+                            "name": "setuptools",
+                            "version": _BUILDER_SETUPTOOLS_VERSION,
+                        },
                     },
                     {
                         "expression": "wheel",
@@ -895,10 +997,11 @@ def _example_sdist_report(
                 "python_version": "3.12.16",
                 "location_class": "isolated-venv-site-packages",
                 "dependencies": packages,
-                "build_generator": {"name": "setuptools", "version": "84.1.0"},
-                "dependency_sha256": hashlib.sha256(
-                    json.dumps([[parser, "1.11.4"]], separators=(",", ":")).encode()
-                ).hexdigest(),
+                "build_generator": {
+                    "name": "setuptools",
+                    "version": _BUILDER_SETUPTOOLS_VERSION,
+                },
+                "dependency_sha256": dependency_sha256,
                 "record_sha256": record,
                 "resource_sha256": "d" * 64,
                 "tck_outcomes": ["PASS"] * 3,
@@ -907,6 +1010,8 @@ def _example_sdist_report(
             },
         },
     }
+    _bind_probe_digests(row)
+    return row
 
 
 def _example_case_report(
@@ -949,6 +1054,7 @@ def _example_case_report(
         }
         row["baseline_restored"] = True
     row["operations"] = [_operation_event(name) for name in _case_operations(baseline)]
+    _bind_probe_digests(row)
     return row
 
 
@@ -1020,6 +1126,7 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
             "rollback-nested-read",
         )
     ]
+    _bind_probe_digests(row)
     if mutation is None:
         _check_report(row, "from-stable", "linux-x86_64", sha, 10, fail_allowed=False)
         return
@@ -1031,3 +1138,116 @@ def test_transition_report_requires_actual_rollback(mutation: str | None) -> Non
         row["stages"]["rollback"]["inventory"]["unused"] = "1.0"
     with pytest.raises(ValueError):
         _check_report(row, "from-stable", "linux-x86_64", sha, 10, fail_allowed=False)
+
+
+def test_s3_probe_output_requires_sorted_json_and_newline() -> None:
+    from scripts.release_qualification.first_stable_s3 import _parse_canonical_probe
+
+    expected = {"a": "first", "status": "PASS"}
+    canonical = (json.dumps(expected, sort_keys=True) + "\n").encode("ascii")
+    assert _parse_canonical_probe(canonical) == expected
+    with pytest.raises(ValueError):
+        _parse_canonical_probe(b'{"status": "PASS", "a": "first"}\n')
+    with pytest.raises(ValueError):
+        _parse_canonical_probe(canonical.rstrip(b"\n"))
+
+
+@pytest.mark.parametrize("digest", [hashlib.sha256(b"").hexdigest(), "e" * 64])
+def test_s3_pass_binds_probe_digest_to_canonical_stage(digest: str) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "clean-wheel", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    event = next(event for event in row["operations"] if event["name"] == "rc2-nested-read")
+    event["stdout_sha256"] = digest
+    with pytest.raises(ValueError):
+        _check_report(row, "clean-wheel", "macos-arm64", sha, 10, fail_allowed=False)
+
+
+@pytest.mark.parametrize(
+    "mutation", ["profile", "dependency-closure", "build-generator", "sdist-setuptools"]
+)
+def test_s3_report_pins_independent_profile_closure_and_setuptools(mutation: str) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    case = "clean-sdist" if mutation == "sdist-setuptools" else "clean-wheel"
+    row = _example_case_report(case, sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA)
+    installed = row["installed_rc2"]["installed"]
+    if mutation == "profile":
+        row["profile_sha256"] = "f" * 64
+    elif mutation == "dependency-closure":
+        installed["dependencies"].append({"name": "review-extra", "version": "1.0"})
+        installed["dependencies"].sort(key=lambda item: item["name"])
+        normalized = [(item["name"], item["version"]) for item in installed["dependencies"]]
+        installed["dependency_sha256"] = hashlib.sha256(
+            json.dumps(normalized, separators=(",", ":")).encode()
+        ).hexdigest()
+        row["stages"]["rc2"]["inventory"]["review-extra"] = "1.0"
+    elif mutation == "build-generator":
+        installed["build_generator"]["version"] = "84.1.1"
+    else:
+        row["sdist_build"]["receipt"]["backend_version"] = "84.1.1"
+    with pytest.raises(ValueError):
+        _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=False)
+
+
+@pytest.mark.parametrize(
+    ("mode", "failure_class", "allowed"),
+    [
+        ("child-failed", "ValueError", True),
+        ("child-failed", "OSError", False),
+        ("record-mismatch", "ValueError", True),
+        ("record-mismatch", "OSError", False),
+        ("incomplete-probe", "ValueError", True),
+        ("launch-failed", "OSError", True),
+    ],
+)
+def test_rollback_nested_read_failure_classification(
+    mode: str, failure_class: str, allowed: bool
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EMPTY_SHA256,
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "from-stable", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    row.update(result="FAIL", stage="rollback-nested-read", failure_class=failure_class)
+    row.pop("baseline_restored")
+    event = row["operations"][-1]
+    if mode == "child-failed":
+        event["exit"] = 1
+        event["stdout_sha256"] = _EMPTY_SHA256
+        row["stages"].pop("rollback")
+    elif mode == "record-mismatch":
+        row["stages"]["rollback"]["parser_record_sha256"] = "f" * 64
+        _bind_probe_digests(row)
+    elif mode == "incomplete-probe":
+        row["stages"].pop("rollback")
+    else:
+        row["operations"].pop()
+        row["stages"].pop("rollback")
+    try:
+        _check_report(row, "from-stable", "macos-arm64", sha, 10, fail_allowed=True)
+    except ValueError:
+        assert not allowed
+    else:
+        assert allowed

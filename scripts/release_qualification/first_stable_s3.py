@@ -49,13 +49,20 @@ _RC = "2.1.0rc2"
 _EXPORT = "1547eb0a8e3eae63b3063b6e7e91e5928d0e26a79b80f0f6b7a2fdf7b84ada5e"
 _BUILDER_LOCK = "742a4abf69cdd39bada5b1ce8cd6169ce418c8f20b3527885826e7175b2c66b5"
 _BUILDER_RECIPE = "7cf9b4f74bf76b7f59e46d2b29570613c28f8ad95949039db189ea1104521b1d"
+_BUILDER_SETUPTOOLS_VERSION = "84.1.0"
 _BUILDER_PACKAGES = [
     {"name": "packaging", "version": "26.3"},
-    {"name": "setuptools", "version": "84.1.0"},
+    {"name": "setuptools", "version": _BUILDER_SETUPTOOLS_VERSION},
     {"name": "wheel", "version": "0.48.0"},
 ]
 _CASES = {"clean-wheel": None, "clean-sdist": None, "from-stable": "2.0.0", "from-alpha": "2.1.0a4"}
 _SHA = re.compile(r"[0-9a-f]{64}")
+_EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+# Independently pinned from the four current CPython 3.12.16 RC2 receipts and
+# rederived from their immutable release inputs at RC_COMMIT.
+_CURRENT_PROFILE_SHA256 = "898c6520cd9154736de1176d218f8b9f1cbad5c479622219ce211379f432bc87"
+_CURRENT_DEPENDENCY_SHA256 = "052256da1f20179a693484b4605383ef7755364ca72669ba373df17b66afe2ac"
+_CURRENT_DEPENDENCY_COUNT = 70
 _FIXTURE_SHA = hashlib.sha256(FIXTURE).hexdigest()
 
 
@@ -333,24 +340,23 @@ class Case:
         ):
             raise ValueError("Installed inventory or prefix differs from the exact closure.")
         probe = Path(__file__).with_name("first_stable_s3_probe.py").resolve(strict=True)
-        read = json.loads(
-            self.run(
-                stage + "-nested-read",
-                [
-                    str(self.python),
-                    "-I",
-                    "-B",
-                    str(probe),
-                    "--expected-version",
-                    version,
-                    "--prefix",
-                    str(self.prefix),
-                    "--fixture",
-                    str(self.fixture),
-                ],
-                capture=True,
-            )
+        probe_stdout = self.run(
+            stage + "-nested-read",
+            [
+                str(self.python),
+                "-I",
+                "-B",
+                str(probe),
+                "--expected-version",
+                version,
+                "--prefix",
+                str(self.prefix),
+                "--fixture",
+                str(self.fixture),
+            ],
+            capture=True,
         )
+        read = _parse_canonical_probe(probe_stdout)
         if (
             read["status"] != "PASS"
             or read["nested_read"] is not True
@@ -577,6 +583,44 @@ def _hash_field(value: object) -> bool:
     return isinstance(value, str) and _SHA.fullmatch(value) is not None
 
 
+def _parse_canonical_probe(data: bytes) -> dict[str, Any]:
+    """Require the probe's sorted JSON object and terminating newline."""
+    value = json.loads(data)
+    if not isinstance(value, dict) or data != (json.dumps(value, sort_keys=True) + "\n").encode(
+        "ascii"
+    ):
+        raise ValueError("Synthetic nested read emitted noncanonical JSON.")
+    return value
+
+
+def _probe_stdout_sha256(stage: dict[str, Any]) -> str:
+    payload = {
+        "status": "PASS",
+        "plumber_version": stage["version"],
+        "parser_version": stage["inventory"]["logseq-matryca-parser"],
+        "plumber_record_sha256": stage["plumber_record_sha256"],
+        "parser_record_sha256": stage["parser_record_sha256"],
+        "fixture_sha256": stage["fixture_sha256"],
+        "nested_read": True,
+    }
+    canonical = (json.dumps(payload, sort_keys=True) + "\n").encode("ascii")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _check_probe_digests(row: dict[str, Any]) -> None:
+    """Bind every retained successful probe to its canonical stage evidence."""
+    for event in row["operations"]:
+        if not event["name"].endswith("-nested-read"):
+            continue
+        stage_name = event["name"][: -len("-nested-read")]
+        stage = row["stages"].get(stage_name)
+        if stage is not None:
+            _need(
+                event["stdout_sha256"] == _probe_stdout_sha256(stage),
+                "canonical probe digest matches retained stage",
+            )
+
+
 def _safe_report_value(value: Any, depth: int = 0) -> bool:
     """Permit only bounded JSON scalars and containers, with no paths or raw logs."""
     if depth > 12:
@@ -692,7 +736,7 @@ def _check_sdist(row: dict[str, Any], row_key: str, target: str, run: int) -> No
         and all(receipt[key] == descriptor[key] == val for key, val in native_builder.items())
         and descriptor["packages"] == _BUILDER_PACKAGES
         and receipt["backend"] == "setuptools.build_meta"
-        and receipt["backend_version"] == "84.1.0"
+        and receipt["backend_version"] == _BUILDER_SETUPTOOLS_VERSION
         and all(
             receipt[key] == _BUILDER_PACKAGES
             for key in (
@@ -780,9 +824,8 @@ def _check_installed_receipt(
         isinstance(generator, dict)
         and set(generator) == {"name", "version"}
         and generator["name"] == "setuptools"
-        and isinstance(generator["version"], str)
-        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.!+_-]{0,127}", generator["version"]),
-        f"{label} build generator",
+        and generator["version"] == _BUILDER_SETUPTOOLS_VERSION,
+        f"{label} exact build generator",
     )
     dependencies = installed["dependencies"]
     _need(
@@ -798,6 +841,18 @@ def _check_installed_receipt(
         ),
         f"{label} dependencies",
     )
+    normalized = [(item["name"], item["version"]) for item in dependencies]
+    dependency_sha256 = hashlib.sha256(
+        json.dumps(normalized, separators=(",", ":")).encode()
+    ).hexdigest()
+    _need(
+        len(normalized) == _CURRENT_DEPENDENCY_COUNT
+        and normalized == sorted(normalized)
+        and len(dict(normalized)) == len(normalized)
+        and dependency_sha256 == _CURRENT_DEPENDENCY_SHA256
+        and installed["dependency_sha256"] == _CURRENT_DEPENDENCY_SHA256,
+        f"{label} independently pinned dependency closure",
+    )
 
 
 def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
@@ -809,8 +864,8 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
         row["stage"] == "final-integrity"
         and row["binding"] == json.loads(_RC_BINDING.to_json())
         and row["locked_export_sha256"] == _EXPORT
-        and _hash_field(row["profile_sha256"]),
-        "final binding and locked profile",
+        and row["profile_sha256"] == _CURRENT_PROFILE_SHA256,
+        "final binding and independently pinned profile",
     )
     installed_row = row["installed_rc2"]
     installed = installed_row["installed"]
@@ -874,6 +929,7 @@ def _check_pass(row: dict[str, Any], target: str, case: str, run: int) -> None:
             and _hash_field(stage["parser_record_sha256"]),
             "synthetic read and installed inventory",
         )
+    _check_probe_digests(row)
     dependencies = installed["dependencies"]
     normalized = [(item["name"], item["version"]) for item in dependencies]
     _need(
@@ -980,6 +1036,7 @@ def _check_report(
             and type(event["exit"]) is int
             and (
                 _hash_field(event["stdout_sha256"])
+                and (event["exit"] != 0 or event["stdout_sha256"] != _EMPTY_SHA256)
                 if _captures_output(event["name"])
                 else event["stdout_sha256"] is None
             )
@@ -1056,7 +1113,13 @@ def _check_failure_progress(row: dict[str, Any], names: list[str], baseline: str
     if len(events) == index + 1 and events[-1]["exit"] != 0:
         _need(row["failure_class"] == "ValueError", "child failure class")
     elif len(events) == index + 1:
-        _need(stage == "rollback-nested-read", "successful command has no attested failure")
+        _need(
+            stage == "rollback-nested-read" and row["failure_class"] == "ValueError",
+            "successful rollback probe has a semantic failure",
+        )
+    elif stage == "rollback-nested-read":
+        # _run_bounded may raise OSError before Case.run records the child result.
+        _need(row["failure_class"] == "OSError", "rollback child launch failure class")
     return len(events) - (1 if events and events[-1]["exit"] != 0 else 0)
 
 
@@ -1157,7 +1220,10 @@ def _check_failure_evidence(
             "locked export follows successful RC export",
         )
     if "profile_sha256" in row:
-        _need(_hash_field(row["profile_sha256"]), "partial profile digest")
+        _need(
+            row["profile_sha256"] == _CURRENT_PROFILE_SHA256,
+            "partial independently pinned profile",
+        )
         _need(
             completed >= names.index("rc-export") + 1,
             "profile follows successful RC export",
@@ -1223,6 +1289,7 @@ def _check_failure_evidence(
         )
         endpoint = names.index(f"{name}-nested-read") + 1
         _need(completed >= endpoint, "stage evidence follows nested read")
+    _check_probe_digests(row)
     if "installed_rc2" in row:
         _need(
             "rc2" in stages and "binding" in row,
@@ -1242,21 +1309,38 @@ def _check_failure_evidence(
             "rollback evidence follows complete restoration",
         )
     if stage_name == "rollback-nested-read":
-        _need(
-            "baseline" in stages
-            and "rollback" in stages
-            and not row.get("baseline_restored", False)
-            and stages["baseline"]["inventory"] == stages["rollback"]["inventory"]
-            and (
-                stages["baseline"]["plumber_record_sha256"],
-                stages["baseline"]["parser_record_sha256"],
-            )
-            != (
-                stages["rollback"]["plumber_record_sha256"],
-                stages["rollback"]["parser_record_sha256"],
-            ),
-            "rollback failure is attested by differing RECORD digests",
+        rollback_event = (
+            row["operations"][-1]
+            if row["operations"] and row["operations"][-1]["name"] == stage_name
+            else None
         )
+        if rollback_event is not None and rollback_event["exit"] == 0 and "rollback" in stages:
+            _need(
+                row["failure_class"] == "ValueError"
+                and "baseline" in stages
+                and not row.get("baseline_restored", False)
+                and stages["baseline"]["inventory"] == stages["rollback"]["inventory"]
+                and (
+                    stages["baseline"]["plumber_record_sha256"],
+                    stages["baseline"]["parser_record_sha256"],
+                )
+                != (
+                    stages["rollback"]["plumber_record_sha256"],
+                    stages["rollback"]["parser_record_sha256"],
+                ),
+                "post-success rollback mismatch has differing RECORD digests",
+            )
+        else:
+            _need(
+                "baseline" in stages
+                and "rollback" not in stages
+                and not row.get("baseline_restored", False)
+                and (
+                    (rollback_event is None and row["failure_class"] == "OSError")
+                    or (rollback_event is not None and row["failure_class"] == "ValueError")
+                ),
+                "rollback probe failure has no speculative observation",
+            )
 
 
 def _check_partial_installed_evidence(row: dict[str, Any], target: str, case: str) -> None:
