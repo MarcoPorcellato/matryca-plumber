@@ -660,6 +660,11 @@ def _check_probe_digests(row: dict[str, Any]) -> None:
         stage = row["stages"].get(stage_name)
         if stage is not None:
             _need(
+                stage["plumber_record_sha256"] != _EMPTY_SHA256
+                and stage["parser_record_sha256"] != _EMPTY_SHA256,
+                "non-empty canonical probe RECORD digests",
+            )
+            _need(
                 event["stdout_sha256"] == _probe_stdout_sha256(stage),
                 "canonical probe digest matches retained stage",
             )
@@ -803,6 +808,7 @@ def _check_sdist(row: dict[str, Any], row_key: str, target: str, run: int) -> No
         and receipt["wheel_name"] == _RC_BINDING.wheel_name
         and type(receipt["wheel_size"]) is int
         and receipt["wheel_size"] > 0
+        and receipt["wheel_sha256"] != _EMPTY_SHA256
         and _hash_field(receipt["wheel_sha256"]),
         "native locked build receipt",
     )
@@ -1108,6 +1114,12 @@ def _check_report(
             and valid_acquisition_diagnostic(row["acquisition_diagnostic"], baseline),
             "closed public acquisition diagnostic",
         )
+        returncode = row["acquisition_diagnostic"]["returncode"]
+        if returncode is not None:
+            _need(
+                exit_min <= returncode <= exit_max and row.get("failure_class") == "ValueError",
+                "bounded downloader child return code and failure class",
+            )
     names = _case_operations(baseline)
     _need(
         [event["name"] for event in statuses] == names[: len(statuses)]

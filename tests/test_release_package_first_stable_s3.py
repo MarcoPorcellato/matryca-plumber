@@ -296,16 +296,27 @@ def test_hosted_workflow_cannot_run_automatically_or_publish() -> None:
                 assert step["with"]["persist-credentials"] == "false"
 
 
-@pytest.mark.parametrize("failure", ["safe-child", "unsafe-child", "os-error"])
+@pytest.mark.parametrize("target", ["linux-x86_64", "macos-arm64"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "safe-child",
+        "unsafe-child",
+        "os-error",
+        "valid-signal",
+        "invalid-signal",
+        "wrong-failure-class",
+    ],
+)
 def test_case_persists_filtered_public_fetch_diagnostic(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, failure: str
 ) -> None:
     from scripts.release_qualification import first_stable_s3 as s3
     from scripts.release_qualification import sdist_build
     from scripts.release_qualification.first_stable_host import PINS
 
     root = tmp_path.resolve()
-    uv_sha256 = s3._S3_TOOLCHAIN_PINS["linux-x86_64"][1]
+    uv_sha256 = s3._S3_TOOLCHAIN_PINS[target][1]
     uv = root / "uv"
     uv.write_bytes(b"installer")
     monkeypatch.setattr(
@@ -356,7 +367,7 @@ def test_case_persists_filtered_public_fetch_diagnostic(
     with pytest.raises((ValueError, OSError)):
         s3.qualify(
             Namespace(
-                target="linux-x86_64",
+                target=target,
                 case="clean-wheel",
                 source=root / "producer",
                 builder=None,
@@ -373,7 +384,7 @@ def test_case_persists_filtered_public_fetch_diagnostic(
     assert row["stage"] == "public-acquisition"
     expected_failure = (
         _fetch_failure()
-        if failure == "safe-child"
+        if failure in {"safe-child", "valid-signal", "invalid-signal", "wrong-failure-class"}
         else {
             **_fetch_failure(),
             "cause_type": None,
@@ -392,7 +403,19 @@ def test_case_persists_filtered_public_fetch_diagnostic(
     assert row["stages"] == {}
     assert b"do-not-keep" not in output.read_bytes()
     assert b"/private/host-path" not in output.read_bytes()
-    s3.verify_reports(reports, "linux-x86_64", "failure", "a" * 40, 10)
+    if failure in {"valid-signal", "invalid-signal"}:
+        lower_bound = -64 if target == "linux-x86_64" else -31
+        row["acquisition_diagnostic"]["returncode"] = (
+            lower_bound if failure == "valid-signal" else lower_bound - 1
+        )
+    if failure == "wrong-failure-class":
+        row["failure_class"] = "OSError"
+    if failure in {"invalid-signal", "wrong-failure-class"}:
+        output.write_text(json.dumps(row), encoding="ascii")
+        with pytest.raises(ValueError):
+            s3.verify_reports(reports, target, "failure", "a" * 40, 10)
+    else:
+        s3.verify_reports(reports, target, "failure", "a" * 40, 10)
 
 
 def _fetch_failure() -> dict[str, object]:
@@ -1764,3 +1787,63 @@ def test_clean_contract_failure_cannot_retain_installed_receipt(case: str) -> No
     _mark_contract_verification_failure(row)
     with pytest.raises(ValueError, match="clean contract failure precedes installed receipt"):
         _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=True)
+
+
+@pytest.mark.parametrize("record_field", ["plumber_record_sha256", "parser_record_sha256"])
+@pytest.mark.parametrize("outcome", ["PASS", "rollback-mismatch"])
+def test_s3_probe_rejects_empty_record_digest_with_recomputed_probe(
+    record_field: str, outcome: str
+) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EMPTY_SHA256,
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    case = "clean-wheel" if outcome == "PASS" else "from-stable"
+    row = _example_case_report(case, sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA)
+    if outcome == "PASS":
+        _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=False)
+        row["stages"]["rc2"][record_field] = _EMPTY_SHA256
+        _bind_probe_digests(row)
+        with pytest.raises(ValueError):
+            _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=False)
+        return
+
+    row.update(result="FAIL", stage="rollback-nested-read", failure_class="ValueError")
+    row.pop("baseline_restored")
+    row["stages"]["rollback"][record_field] = "f" * 64
+    _bind_probe_digests(row)
+    _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=True)
+    row["stages"]["rollback"][record_field] = _EMPTY_SHA256
+    _bind_probe_digests(row)
+    with pytest.raises(ValueError):
+        _check_report(row, case, "macos-arm64", sha, 10, fail_allowed=True)
+
+
+@pytest.mark.parametrize("outcome", ["PASS", "retained-builder-failure"])
+def test_sdist_rejects_empty_rebuilt_wheel_digest(outcome: str) -> None:
+    from scripts.release_qualification.first_stable_s3 import (
+        _EMPTY_SHA256,
+        _EXPORT,
+        _FIXTURE_SHA,
+        _check_report,
+    )
+    from scripts.release_qualification.first_stable_s3_inputs import _RC_BINDING
+
+    sha = "a" * 40
+    row = _example_case_report(
+        "clean-sdist", sha, json.loads(_RC_BINDING.to_json()), _EXPORT, _FIXTURE_SHA
+    )
+    if outcome == "PASS":
+        _check_report(row, "clean-sdist", "macos-arm64", sha, 10, fail_allowed=False)
+    else:
+        _mark_contract_verification_failure(row)
+        row.pop("installed_rc2")
+        _check_report(row, "clean-sdist", "macos-arm64", sha, 10, fail_allowed=True)
+    row["sdist_build"]["receipt"]["wheel_sha256"] = _EMPTY_SHA256
+    with pytest.raises(ValueError):
+        _check_report(row, "clean-sdist", "macos-arm64", sha, 10, fail_allowed=outcome != "PASS")
