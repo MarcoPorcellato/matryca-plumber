@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -197,11 +198,13 @@ class TokenLogger:
             claim = object()
             key = (os.getpid(), str(self.log_path))
             if _persistence_warning_claims.setdefault(key, claim) is claim:
-                print(
-                    f"Matryca Plumber ops journal unavailable (errno {exc.errno}); "
-                    "token accounting continues in memory.",
-                    file=sys.stderr,
-                )
+                # stderr closed or broken: the warning is best-effort too.
+                with contextlib.suppress(OSError, ValueError):
+                    print(
+                        f"Matryca Plumber ops journal unavailable (errno {exc.errno}); "
+                        "token accounting continues in memory.",
+                        file=sys.stderr,
+                    )
 
     def _prepare_log_append(self) -> None:
         self.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
