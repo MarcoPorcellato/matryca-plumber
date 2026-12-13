@@ -36,10 +36,24 @@ Trama support is implied.
 
 - **Pages that are not valid UTF-8** — a Markdown file saved in another encoding
   (for example UTF-16 or Latin-1) no longer stops the Shadow read cache from being
-  built for the whole graph. That page is left out of the cache and its reads use the
-  Markdown file; the rest of the graph is indexed and the cache stays ready. The log
-  names the file and where decoding failed, never its content. Nothing is converted or
-  rewritten: re-save the file as UTF-8 to have it indexed.
+  built for the whole graph. That page is left out of the cache; the rest of the graph
+  is indexed and the cache stays ready. Reading that page fails with an explicit error
+  until it is valid UTF-8; it is not served from the cache or from a lossy decode. The
+  log names the file and where decoding failed, never its content. Nothing is converted
+  or rewritten: re-save the file as UTF-8 to have it indexed.
+- **Pages that are not valid UTF-8 in the in-memory graph and the alias index** — one
+  such page (invalid bytes, or UTF-16 with a byte-order mark) no longer stops the AST
+  cache from being built, so the daemon and the CLI commands that load the graph at
+  startup no longer fail with it, and no longer break alias lookup, entity resolution or
+  the catalog alias rebuild (#700, #701). The page is left out, and the rest of the graph
+  stays available. If a page that was valid becomes invalid, its previous structure and
+  aliases are dropped instead of being kept as current; re-saving the page as UTF-8, or
+  deleting it, restores or clears it on the next refresh. The log names the file, the
+  codec and the byte offset, never its content, once per distinct finding. The dashboard,
+  the block-reference lint and entity resolution state when they were computed without
+  such pages, and an existing but unreadable page title is never reported as free to
+  create. Nothing is converted or rewritten, and UTF-8 stays strict. Alias scanning now
+  also accepts a leading byte-order mark, as the rest of the graph reader does.
 
 - **Bounded dashboard reads** — on Linux and macOS, enforce a 1,800-second
   execution limit and a five-second cleanup deadline for dashboard work.

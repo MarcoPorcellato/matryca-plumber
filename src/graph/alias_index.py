@@ -11,6 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from loguru import logger
+
+from .decode_exclusions import (
+    DecodeExclusion,
+    decode_exclusion_from_error,
+    format_partial_coverage_note,
+)
 from .mldoc_properties import split_logseq_property_list_values
 from .page_path import filename_to_page_title
 from .page_path import page_title_from_path as _page_title_from_path
@@ -144,6 +151,8 @@ class AliasIndex:
     page_to_aliases: dict[str, list[str]] = field(default_factory=dict)
     page_to_relpath: dict[str, str] = field(default_factory=dict)
     collision_notes: list[str] = field(default_factory=list)
+    # Pages left out because they are not valid UTF-8, keyed by page title.
+    excluded_pages: dict[str, DecodeExclusion] = field(default_factory=dict)
 
     def resolve(self, candidate: str) -> ResolvedEntity:
         """Resolve one candidate against titles and aliases."""
@@ -193,6 +202,33 @@ class AliasIndex:
                 safe_to_create_new_page=False,
             )
 
+        excluded_count = len(self.excluded_pages)
+        for title, exclusion in self.excluded_pages.items():
+            if normalize_concept_key(title) == norm:
+                # The page exists but cannot be read: it is not free to create, and its
+                # aliases are unknown.
+                return ResolvedEntity(
+                    candidate=candidate,
+                    normalized=norm,
+                    matched=False,
+                    canonical_page_title=None,
+                    page_relative_path=None,
+                    matched_via="none",
+                    existing_aliases=[],
+                    collisions=[
+                        f"page exists at {exclusion.path} but is not valid UTF-8 and is "
+                        "excluded from the alias index"
+                    ],
+                    safe_to_create_new_page=False,
+                    excluded_non_utf8_pages=excluded_count,
+                )
+        if excluded_count:
+            collisions.append(
+                format_partial_coverage_note(
+                    self.excluded_pages.values(), subject="the alias index"
+                )
+                + " Alias uniqueness cannot be verified for them."
+            )
         return ResolvedEntity(
             candidate=candidate,
             normalized=norm,
@@ -203,6 +239,7 @@ class AliasIndex:
             existing_aliases=[],
             collisions=collisions,
             safe_to_create_new_page=True,
+            excluded_non_utf8_pages=excluded_count,
         )
 
 
@@ -217,6 +254,7 @@ class ResolvedEntity:
     existing_aliases: list[str]
     collisions: list[str]
     safe_to_create_new_page: bool
+    excluded_non_utf8_pages: int = 0
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -229,6 +267,7 @@ class ResolvedEntity:
             "existing_aliases": list(self.existing_aliases),
             "collisions": list(self.collisions),
             "safe_to_create_new_page": self.safe_to_create_new_page,
+            "excluded_non_utf8_pages": self.excluded_non_utf8_pages,
         }
 
 
@@ -243,7 +282,10 @@ def build_alias_index(graph_root: str | Path) -> AliasIndex:
     idx = AliasIndex(graph_root=str(root))
     for path in _iter_markdown_files(root):
         try:
-            text = read_graph_file_text(path, root)
+            text = read_graph_file_text(path, root, encoding="utf-8-sig")
+        except UnicodeDecodeError as exc:
+            _exclude_non_utf8_page(idx, root, path, exc, purge_previous=False)
+            continue
         except (OSError, PathTraversalSecurityError) as exc:
             idx.collision_notes.append(f"unreadable {path}: {exc}")
             continue
@@ -270,7 +312,49 @@ def build_alias_index(graph_root: str | Path) -> AliasIndex:
                     idx.alias_to_page[nk] = title
         if aliases_found:
             idx.page_to_aliases[title] = aliases_found
+    _forget_recovered_exclusions(root, {item.path for item in idx.excluded_pages.values()})
     return idx
+
+
+# graph root -> {relative path: decode detail} already warned about, so that a rebuild
+# triggered by an unrelated page does not repeat the same warning.
+_reported_exclusions: dict[str, dict[str, str]] = {}
+
+
+def _exclude_non_utf8_page(
+    idx: AliasIndex,
+    root: Path,
+    path: Path,
+    exc: UnicodeDecodeError,
+    *,
+    purge_previous: bool,
+) -> None:
+    """Leave a page that is not valid UTF-8 out of the index and report it (no content)."""
+    rel = path.relative_to(root).as_posix()
+    title = page_title_from_path(root, path)
+    # Anything this page contributed earlier (aliases, title) is no longer current.
+    if purge_previous:
+        remove_page_from_alias_index(idx, title)
+    exclusion = decode_exclusion_from_error(rel, exc)
+    idx.excluded_pages[title] = exclusion
+    idx.collision_notes.append(f"excluded {rel}: not valid UTF-8 ({exclusion.detail})")
+    reported = _reported_exclusions.setdefault(str(root), {})
+    if reported.get(rel) != exclusion.detail:
+        reported[rel] = exclusion.detail
+        logger.warning(
+            "Alias index excluded {}: file is not valid UTF-8 ({}). Its aliases are not "
+            "indexed; re-save it as UTF-8 to include it.",
+            rel,
+            exclusion.detail,
+        )
+
+
+def _forget_recovered_exclusions(root: Path, still_excluded: set[str]) -> None:
+    reported = _reported_exclusions.get(str(root))
+    if not reported:
+        return
+    for rel in [rel for rel in reported if rel not in still_excluded]:
+        del reported[rel]
 
 
 def remove_page_from_alias_index(idx: AliasIndex, page_title: str) -> None:
@@ -280,6 +364,7 @@ def remove_page_from_alias_index(idx: AliasIndex, page_title: str) -> None:
         del idx.alias_to_page[key]
     idx.page_to_aliases.pop(page_title, None)
     idx.page_to_relpath.pop(page_title, None)
+    idx.excluded_pages.pop(page_title, None)
 
 
 def purge_stale_alias_entries(idx: AliasIndex, live_titles: set[str]) -> int:
@@ -288,6 +373,9 @@ def purge_stale_alias_entries(idx: AliasIndex, live_titles: set[str]) -> int:
     stale_titles = [title for title in list(idx.page_to_relpath) if title not in live_titles]
     for title in stale_titles:
         remove_page_from_alias_index(idx, title)
+        purged += 1
+    for title in [t for t in idx.excluded_pages if t not in live_titles]:
+        del idx.excluded_pages[title]
         purged += 1
     orphan_keys = [key for key, title in idx.alias_to_page.items() if title not in live_titles]
     for key in orphan_keys:
@@ -300,13 +388,19 @@ def index_aliases_from_file(idx: AliasIndex, graph_root: Path, path: Path) -> No
     """Merge ``alias::`` lines from one markdown file into an existing index."""
     root = Path(graph_root).expanduser().resolve(strict=False)
     try:
-        text = read_graph_file_text(path, root)
+        text = read_graph_file_text(path, root, encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        # Not valid UTF-8: whatever this page contributed before is no longer current.
+        _exclude_non_utf8_page(idx, root, path, exc, purge_previous=True)
+        return
     except (OSError, PathTraversalSecurityError) as exc:
         idx.collision_notes.append(f"unreadable {path}: {exc}")
         return
     rel = path.relative_to(root).as_posix()
     title = page_title_from_path(root, path)
     idx.page_to_relpath[title] = rel
+    idx.excluded_pages.pop(title, None)
+    _reported_exclusions.get(str(root), {}).pop(rel, None)
 
     aliases_found: list[str] = []
     for match in _ALIAS_LINE.finditer(text):

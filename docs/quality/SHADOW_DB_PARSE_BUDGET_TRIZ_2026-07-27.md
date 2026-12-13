@@ -303,6 +303,38 @@ Quarantine also covers a page that is not valid UTF-8 (invalid bytes, UTF-16). I
 parked under `parse_error` with no conversion and no change to the strict UTF-8 contract;
 the operator log names the graph-relative path and the decode position, never the content.
 With `MATRYCA_SHADOW_QUARANTINE_ENABLED=false` such a page aborts the rebuild explicitly.
+Reading the quarantined page does not fall back to a lossy decode: it fails explicitly until
+the page is valid UTF-8, and its earlier content is removed from the cache rather than kept
+as current.
+
+### 6.2 The same input in the in-memory graph and the alias index (#700, #701)
+
+The in-memory AST cache and the alias index read the same strict UTF-8 bytes and failed on
+the same page, so one such page kept the daemon from starting and broke alias lookup.
+
+*Technical contradiction.* The graph view should be **complete** (orphans, backlinks, alias
+uniqueness and block-reference checks assume every page is in it) and **available** (the
+daemon must start and answer with an input it cannot read). Completeness demands the
+page; availability demands that the page not be required.
+
+*Principles applied.*
+
+- **Partial action / Segmentation (1, 16).** Exclude only the offending page instead of
+  failing the whole build; the unit of failure becomes the page.
+- **Prior counteraction / Feedback (11, 23).** Make the exclusion explicit and carry it
+  to the consumers: a content-free record (graph-relative path, codec, reason, byte
+  offset), a count on the dashboard, a partial-coverage line in block-reference lint, and
+  a flag on entity resolution. Completeness stops being an implicit assumption and becomes
+  a stated property of each answer.
+- **Intermediary / Discarding (24, 34).** Drop what the page contributed earlier (its
+  AST nodes and aliases) as soon as it stops being readable, so stale data is never
+  presented as current; recovery needs only the next refresh once the page is valid.
+- **Preliminary protection (9).** An existing page that cannot be read still blocks
+  creation of a page with the same title.
+
+*Left as a trade, not a remedy.* Counts and scans that decode with replacement
+characters elsewhere in the code base, and write paths that read leniently, are not
+covered here. Excluding a page is not repairing it: the operator re-saves it as UTF-8.
 
 **What quarantine does *not* do.** It does not make a pathological page parse faster. The
 25 measured pages still cannot be represented in the cache; the change is that their cost

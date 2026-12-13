@@ -23,6 +23,8 @@ class DashboardStats:
     id_declaration_tally: int
     broken_block_refs: int
     newest_page_mtime_iso: str | None
+    # Pages that are not valid UTF-8 and therefore absent from the AST-derived figures.
+    excluded_non_utf8_pages: int = 0
 
 
 def _iter_page_files(graph_root: Path) -> list[Path]:
@@ -57,7 +59,9 @@ def collect_dashboard_stats(
 
     if on_phase is not None:
         on_phase("load_ast")
-    graph = get_graph_ast_cache(root).get_graph()
+    cache = get_graph_ast_cache(root)
+    graph = cache.get_graph()
+    excluded = tuple(cache.excluded_pages())
     if on_phase is not None:
         on_phase("ids")
     id_tally = sum(
@@ -66,7 +70,7 @@ def collect_dashboard_stats(
 
     if on_phase is not None:
         on_phase("refs")
-    lint = lint_block_refs_in_graph(root, graph=graph)
+    lint = lint_block_refs_in_graph(root, graph=graph, excluded_pages=excluded)
     broken = sum(1 for b in lint.broken if b.reason in {"invalid_uuid", "unresolved"})
 
     newest_iso: str | None = None
@@ -79,6 +83,7 @@ def collect_dashboard_stats(
         id_declaration_tally=id_tally,
         broken_block_refs=broken,
         newest_page_mtime_iso=newest_iso,
+        excluded_non_utf8_pages=len(excluded),
     )
 
 
@@ -101,6 +106,13 @@ def format_dashboard_outline(
         f"  - **Newest page mtime (UTC):** {mtime}",
         "  - _Regenerate by running the MCP tool `render_logseq_dashboard`._",
     ]
+    if stats.excluded_non_utf8_pages:
+        lines.insert(
+            -1,
+            f"  - **PARTIAL COVERAGE:** {stats.excluded_non_utf8_pages} page(s) are not valid "
+            "UTF-8 and are excluded from the `id::` tally and the `((uuid))` ref check. "
+            "Re-save them as UTF-8 to include them.",
+        )
     if wiki_config and wiki_config.namespaces:
         lines.append("  - **Configured namespaces (matryca-wiki.yml):**")
         for ns in wiki_config.namespaces:
