@@ -34,6 +34,13 @@ Trama support is implied.
 
 ### Fixed
 
+- **Pages that are not valid UTF-8** — a Markdown file saved in another encoding
+  (for example UTF-16 or Latin-1) no longer stops the Shadow read cache from being
+  built for the whole graph. That page is left out of the cache and its reads use the
+  Markdown file; the rest of the graph is indexed and the cache stays ready. The log
+  names the file and where decoding failed, never its content. Nothing is converted or
+  rewritten: re-save the file as UTF-8 to have it indexed.
+
 - **Bounded dashboard reads** — on Linux and macOS, enforce a 1,800-second
   execution limit and a five-second cleanup deadline for dashboard work.
   Cancellation does not return partial counts as complete results or imply

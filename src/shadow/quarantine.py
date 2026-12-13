@@ -22,7 +22,12 @@ _VALID_REASONS: frozenset[str] = frozenset({"parse_timeout", "parse_error"})
 
 
 def normalize_quarantine_reason(raw: str | None) -> QuarantineReason:
-    """Map an arbitrary parse-failure category onto the closed reason vocabulary."""
+    """Map an arbitrary parse-failure category onto the closed reason vocabulary.
+
+    Categories outside the vocabulary, including ``read_error`` and ``decode_error``
+    (a file that is not valid UTF-8), are stored as ``parse_error``; the schema and the
+    reason vocabulary are unchanged.
+    """
     text = (raw or "").strip().lower()
     if text == "timeout":
         return "parse_timeout"

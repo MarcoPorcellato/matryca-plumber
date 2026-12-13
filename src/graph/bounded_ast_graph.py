@@ -50,6 +50,7 @@ class BoundedGraphParseFailure:
     timed_out: bool
     elapsed_s: float
     error: str
+    detail: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +107,25 @@ def _read_failure() -> BoundedGraphPageResult:
     )
 
 
+def _decode_failure(exc: UnicodeDecodeError) -> BoundedGraphPageResult:
+    """Return a content-free failure for a file that is not valid UTF-8.
+
+    ``detail`` carries only the codec name, its fixed reason text, and the byte offset.
+    The offending bytes and the page text are never included.
+    """
+    return BoundedGraphPageResult(
+        failure=BoundedGraphParseFailure(
+            content_hash="",
+            byte_count=0,
+            line_count=0,
+            timed_out=False,
+            elapsed_s=0.0,
+            error="decode_error",
+            detail=f"{exc.encoding}: {exc.reason} at byte {exc.start}",
+        )
+    )
+
+
 def parse_graph_page_bounded(
     source_path: Path,
     graph_root: Path,
@@ -123,6 +143,10 @@ def parse_graph_page_bounded(
         resolved = assert_path_within_graph(source_path, root)
         text = read_graph_file_text(resolved, root, encoding="utf-8-sig")
         stat = resolved.stat()
+    except UnicodeDecodeError as exc:
+        # The UTF-8 contract is strict: no replacement, no guessing another encoding.
+        # A page that is not valid UTF-8 is reported as a failure the caller can park.
+        return _decode_failure(exc)
     except OSError:
         return _read_failure()
 
