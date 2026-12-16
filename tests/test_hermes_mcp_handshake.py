@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from src.agent.mcp_graph_access import GRAPH_ACCESS_TOOL_NAMES
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _HANDSHAKE_TIMEOUT_S = 30.0
@@ -54,6 +55,9 @@ async def test_mcp_tools_list_handshake_within_30_seconds(tmp_path: Path) -> Non
 
     elapsed = time.perf_counter() - started
     names = sorted(tool.name for tool in result.tools)
+    # Fork: the graph-access tools are registered beside the original eight.
+    assert set(GRAPH_ACCESS_TOOL_NAMES) <= set(names)
+    names = [name for name in names if name not in GRAPH_ACCESS_TOOL_NAMES]
     assert names == [
         "import_tana",
         "ingest_document",
