@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -904,7 +905,8 @@ def test_check_bundle_json_is_one_document_with_exact_provenance() -> None:
         "okf_spec_version": OKF_SPEC_VERSION,
         "validator_version": DOCS_VALIDATOR_VERSION,
     }
-    assert payload["source"]["repository"] == "github.com/MarcoPorcellato/matryca-plumber"
+    # Fork: `origin` may be a fork of the project, so accept any owner of this repository.
+    assert re.fullmatch(r"github\.com/[\w.-]+/matryca-plumber", payload["source"]["repository"])
     assert payload["source"]["path"] == "docs/knowledge"
     assert (
         payload["source"]["commit"]

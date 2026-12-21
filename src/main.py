@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from loguru import logger
 from mcp.server.fastmcp import FastMCP
 
+from .agent.mcp_graph_access import register_graph_access_tools
 from .agent.mcp_server import AppContext, register_mcp_tools
 from .agent.mcp_telemetry import install_loguru_mcp_bridge
 from .config import load_matryca_wiki_config
@@ -69,6 +70,8 @@ async def app_lifespan(_server: FastMCP) -> AsyncIterator[AppContext]:
 
 mcp = FastMCP("matryca-logseq-llm-wiki", lifespan=app_lifespan)
 register_mcp_tools(mcp)
+# Fork: unified page-and-journal access tools (matryca.graph.access/v1).
+register_graph_access_tools(mcp)
 
 
 async def _run_stdio_server() -> None:
