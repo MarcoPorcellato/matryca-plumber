@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
+from typing import Literal
 from unittest.mock import patch
 
 import pytest
@@ -16,7 +18,7 @@ from src.shadow.bootstrap import (
     shadow_needs_bootstrap,
 )
 from src.shadow.config import shadow_db_enabled
-from src.shadow.connection import open_shadow_db, shadow_db_path
+from src.shadow.connection import open_shadow_db, open_shadow_db_query_only, shadow_db_path
 from src.shadow.errors import ShadowSyncError
 from src.shadow.health import ShadowHealthState, resolve_shadow_health
 from src.shadow.meta import (
@@ -24,11 +26,13 @@ from src.shadow.meta import (
     META_INDEXED_PAGE_COUNT,
     META_LAST_FULL_SYNC_COMPLETED,
     META_LAST_SYNC_ERROR,
+    META_QUARANTINED_PAGE_COUNT,
     META_SCHEMA_VERSION,
     META_SOURCE_PAGE_COUNT,
     get_meta,
 )
 from src.shadow.runtime_state import reset_shadow_runtime_state_for_tests
+from src.shadow.state_api import resolve_shadow_db_state_for_api
 from src.shadow.sync import (
     reset_shadow_sync_bridge_for_tests,
     sync_page_to_shadow,
@@ -121,6 +125,197 @@ def test_rebuild_is_idempotent_without_file_changes(tmp_path: Path) -> None:
         assert conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def _two_page_graph(tmp_path: Path) -> Path:
+    graph = _minimal_graph(tmp_path)
+    _write_page(graph, "pages/Alpha.md", "- alpha\n")
+    _write_page(graph, "pages/Beta.md", "- beta\n")
+    rebuild_shadow_from_graph(graph)
+    return graph
+
+
+def _assert_incremental_state(
+    graph: Path, pages: tuple[str, ...], quarantined: tuple[str, ...] = ()
+) -> None:
+    with closing(open_shadow_db_query_only(graph)) as conn:
+        assert conn.execute("SELECT file_path FROM pages ORDER BY file_path").fetchall() == [
+            (path,) for path in pages
+        ]
+        assert conn.execute(
+            "SELECT file_path FROM quarantined_pages ORDER BY file_path"
+        ).fetchall() == [(path,) for path in quarantined]
+        assert get_meta(conn, META_SOURCE_PAGE_COUNT) == str(len(pages) + len(quarantined))
+        assert get_meta(conn, META_INDEXED_PAGE_COUNT) == str(len(pages))
+        assert get_meta(conn, META_QUARANTINED_PAGE_COUNT) == str(len(quarantined))
+        assert get_meta(conn, META_GENERATION) == "1"
+    assert resolve_shadow_health(graph) == ShadowHealthState.READY
+    state = resolve_shadow_db_state_for_api(graph)
+    assert state.state == "ready" and state.not_ready_reason is None
+    assert state.source_page_count == len(pages) + len(quarantined)
+    assert state.indexed_page_count == len(pages)
+    assert state.quarantined_page_count == len(quarantined)
+    assert state.lag_pages == 0
+
+
+@pytest.mark.parametrize("event", ["created", "deleted"])
+def test_watchdog_incremental_counts_are_idempotent(
+    tmp_path: Path, event: Literal["created", "deleted"]
+) -> None:
+    graph = _two_page_graph(tmp_path)
+    _assert_incremental_state(graph, ("pages/Alpha.md", "pages/Beta.md"))
+    expected: tuple[str, ...]
+    if event == "created":
+        page = _write_page(graph, "pages/Gamma.md", "- gamma\n")
+        expected = ("pages/Alpha.md", "pages/Beta.md", "pages/Gamma.md")
+    else:
+        page = graph / "pages" / "Alpha.md"
+        page.unlink()
+        expected = ("pages/Beta.md",)
+    for _ in range(2):
+        handle_shadow_watchdog_change(graph, page, event)
+        _assert_incremental_state(graph, expected)
+
+
+def test_incremental_event_preserves_preexisting_count_mismatch(tmp_path: Path) -> None:
+    graph = _two_page_graph(tmp_path)
+    with closing(open_shadow_db(graph)) as conn:
+        conn.execute("DELETE FROM pages WHERE file_path = ?", ("pages/Alpha.md",))
+        conn.commit()
+    assert resolve_shadow_health(graph) == ShadowHealthState.STALE
+    # The next insert restores the old row count, but Alpha is still missing.
+    page = _write_page(graph, "pages/Gamma.md", "- gamma\n")
+    handle_shadow_watchdog_change(graph, page, "created")
+    with closing(open_shadow_db_query_only(graph)) as conn:
+        assert conn.execute("SELECT file_path FROM pages ORDER BY file_path").fetchall() == [
+            ("pages/Beta.md",),
+            ("pages/Gamma.md",),
+        ]
+        assert get_meta(conn, META_GENERATION) == "1"
+    assert resolve_shadow_health(graph) == ShadowHealthState.STALE
+    state = resolve_shadow_db_state_for_api(graph)
+    assert state.state == "stale" and state.not_ready_reason == "page_count_mismatch"
+
+
+def test_incremental_quarantine_recovery_and_deletion(tmp_path: Path) -> None:
+    graph = _two_page_graph(tmp_path)
+    base = ("pages/Alpha.md", "pages/Beta.md")
+    gamma = graph / "pages" / "Gamma.md"
+    gamma.write_bytes(b"\xff")
+    handle_shadow_watchdog_change(graph, gamma, "created")
+    _assert_incremental_state(graph, base, ("pages/Gamma.md",))
+    gamma.write_text("- gamma\n", encoding="utf-8")
+    handle_shadow_watchdog_change(graph, gamma, "modified")
+    _assert_incremental_state(graph, (*base, "pages/Gamma.md"))
+    gamma.write_bytes(b"\xff")
+    handle_shadow_watchdog_change(graph, gamma, "modified")
+    _assert_incremental_state(graph, base, ("pages/Gamma.md",))
+    gamma.unlink()
+    handle_shadow_watchdog_change(graph, gamma, "deleted")
+    _assert_incremental_state(graph, base)
+
+
+def test_incremental_count_underflow_rolls_back_page_and_metadata(tmp_path: Path) -> None:
+    graph = _two_page_graph(tmp_path)
+    with closing(open_shadow_db(graph)) as conn:
+        conn.execute("UPDATE shadow_meta SET value = '0' WHERE key = ?", (META_SOURCE_PAGE_COUNT,))
+        conn.commit()
+
+    page = graph / "pages" / "Alpha.md"
+    page.unlink()
+    with pytest.raises(ShadowSyncError, match="count underflow"):
+        sync_page_to_shadow(graph, page)
+
+    with closing(open_shadow_db_query_only(graph)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0] == 2
+        assert get_meta(conn, META_INDEXED_PAGE_COUNT) == "2"
+        assert get_meta(conn, META_SOURCE_PAGE_COUNT) == "0"
+    assert resolve_shadow_health(graph) == ShadowHealthState.ERROR
+
+
+def test_incremental_recovery_cannot_evict_a_live_title_owner(tmp_path: Path) -> None:
+    graph = _minimal_graph(tmp_path)
+    _write_page(graph, "pages/X.md", "- original\n  id:: 11111111-1111-4111-8111-111111111111\n")
+    other = graph / "journals" / "X.md"
+    other.write_bytes(b"\xff")
+    rebuild_shadow_from_graph(graph)
+    _assert_incremental_state(graph, ("pages/X.md",), ("journals/X.md",))
+
+    other.write_text("- repaired\n  id:: 22222222-2222-4222-8222-222222222222\n", encoding="utf-8")
+    handle_shadow_watchdog_change(graph, other, "modified")
+
+    assert resolve_shadow_health(graph) == ShadowHealthState.ERROR
+    with closing(open_shadow_db_query_only(graph)) as conn:
+        assert conn.execute("SELECT file_path FROM pages").fetchall() == [("pages/X.md",)]
+        assert get_meta(conn, META_SOURCE_PAGE_COUNT) == "2"
+        assert get_meta(conn, META_INDEXED_PAGE_COUNT) == "1"
+        assert get_meta(conn, META_QUARANTINED_PAGE_COUNT) == "1"
+
+
+def test_incremental_move_can_replace_a_missing_title_owner(tmp_path: Path) -> None:
+    graph = _two_page_graph(tmp_path)
+    moved = graph / "journals" / "Alpha.md"
+    (graph / "pages" / "Alpha.md").rename(moved)
+    handle_shadow_watchdog_change(graph, moved, "created")
+    _assert_incremental_state(graph, ("journals/Alpha.md", "pages/Beta.md"))
+
+
+def test_late_delete_reconciles_a_recreated_page(tmp_path: Path) -> None:
+    graph = _two_page_graph(tmp_path)
+    page = graph / "pages" / "Alpha.md"
+    page.unlink()
+    page.write_text("- recreated\n", encoding="utf-8")
+    handle_shadow_watchdog_change(graph, page, "deleted")
+    _assert_incremental_state(graph, ("pages/Alpha.md", "pages/Beta.md"))
+    with closing(open_shadow_db_query_only(graph)) as conn:
+        assert conn.execute("SELECT 1 FROM blocks WHERE content = 'recreated'").fetchone()
+
+
+@pytest.mark.parametrize("rel", ["pages/.hidden.md", "journals/logseq/bak/X.md", "assets/X.md"])
+def test_late_delete_does_not_parse_excluded_markdown(tmp_path: Path, rel: str) -> None:
+    graph = _two_page_graph(tmp_path)
+    page = _write_page(graph, rel, "- excluded\n")
+    page.unlink()
+    page.write_text("- recreated\n", encoding="utf-8")
+
+    with patch("src.shadow.sync.parse_graph_page_bounded") as parse:
+        handle_shadow_watchdog_change(graph, page, "deleted")
+        parse.assert_not_called()
+    _assert_incremental_state(graph, ("pages/Alpha.md", "pages/Beta.md"))
+
+
+@pytest.mark.parametrize("quarantined", [False, True])
+def test_incremental_ambiguous_live_link_preserves_rebuild_row(
+    tmp_path: Path, quarantined: bool
+) -> None:
+    graph = _minimal_graph(tmp_path)
+    target = _write_page(graph, "other/A.md", "- original\n")
+    if quarantined:
+        target.write_bytes(b"\xff")
+    link = graph / "pages" / "A.md"
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+    rebuild_shadow_from_graph(graph)
+    indexed = () if quarantined else ("other/A.md",)
+    parked = ("other/A.md",) if quarantined else ()
+    _assert_incremental_state(graph, indexed, parked)
+
+    target.write_text("- changed\n", encoding="utf-8")
+    with patch("src.shadow.sync.parse_graph_page_bounded") as parse:
+        handle_shadow_watchdog_change(graph, link, "modified")
+        parse.assert_not_called()
+
+    assert resolve_shadow_health(graph) == ShadowHealthState.ERROR
+    with closing(open_shadow_db_query_only(graph)) as conn:
+        assert conn.execute("SELECT file_path FROM pages").fetchall() == [(p,) for p in indexed]
+        assert conn.execute("SELECT file_path FROM quarantined_pages").fetchall() == [
+            (p,) for p in parked
+        ]
+        assert get_meta(conn, META_SOURCE_PAGE_COUNT) == "1"
+        assert get_meta(conn, META_INDEXED_PAGE_COUNT) == str(len(indexed))
+        assert get_meta(conn, META_QUARANTINED_PAGE_COUNT) == str(len(parked))
 
 
 def test_delete_and_rename_reconcile_by_file_path(tmp_path: Path) -> None:

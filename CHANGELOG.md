@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Fixed
+
+- **Shadow page counts** — [incremental updates](https://github.com/MarcoPorcellato/matryca-plumber/issues/705)
+  now reconcile page and quarantine counts in the same transaction. Delayed
+  deletions check the resolved path against the scan rules before reading.
+  A conflicting live title or an ambiguous link target keeps the previous
+  rows intact and routes reads to Markdown.
+
 ## [2.1.0-rc.2] - 2026-12-13
 
 Second release candidate for the ordinary Linux x86_64 and macOS arm64
