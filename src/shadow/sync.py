@@ -17,8 +17,9 @@ from typing import Any
 from logseq_matryca_parser.logos_core import LogseqNode, LogseqPage
 from loguru import logger
 
+from ..graph.alias_index import is_scannable_graph_markdown
 from ..graph.bounded_ast_graph import parse_graph_page_bounded
-from ..graph.page_path import page_title_from_path
+from ..graph.page_path import page_title_from_graph_relpath, page_title_from_path
 from ..graph.path_sandbox import assert_path_within_graph, resolved_graph_root
 from ..graph.post_write import PageWrittenEvent, register_page_written_handler
 from .config import shadow_db_enabled, shadow_quarantine_enabled
@@ -30,14 +31,20 @@ from .errors import (
     format_duplicate_block_uuid_error,
 )
 from .meta import (
+    META_INDEXED_PAGE_COUNT,
     META_LAST_INCREMENTAL_SYNC_AT,
     META_LAST_SYNC_ERROR,
+    META_QUARANTINED_PAGE_COUNT,
+    META_SOURCE_PAGE_COUNT,
     ensure_meta_defaults,
+    get_meta,
     set_meta,
 )
 from .quarantine import (
     clear_quarantined_page,
+    is_page_quarantined,
     normalize_quarantine_reason,
+    quarantined_page_count,
     record_quarantined_page,
 )
 from .runtime_state import (
@@ -147,27 +154,68 @@ def _preflight_block_uuids(
         connection.execute("DELETE FROM pages WHERE file_path = ?", (stale_rel,))
 
 
+def _page_counts(conn: sqlite3.Connection) -> tuple[int, int]:
+    indexed = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+    return int(indexed), quarantined_page_count(conn)
+
+
+def _sync_incremental_page(conn: sqlite3.Connection, root: Path, path: Path, rel: str) -> None:
+    """Apply one file change and its net count deltas in the same transaction."""
+    conn.execute("BEGIN")
+    old_indexed, old_quarantined = _page_counts(conn)
+    # Deleted events also reach us for excluded paths. A later recreation
+    # must never turn such an event into a read of hidden or backup content.
+    if rel.startswith(("pages/", "journals/")) and is_scannable_graph_markdown(path, root):
+        owner = conn.execute(
+            "SELECT file_path FROM pages WHERE title = ? AND file_path <> ?",
+            (page_title_from_graph_relpath(rel), rel),
+        ).fetchone()
+        indexed_page = sync_page_into_connection(conn, root, path)
+        # A title can move to another path, but replacing a live owner would hide
+        # a missing source page when a quarantined file starts parsing again.
+        if indexed_page and owner is not None:
+            previous_path = assert_path_within_graph(root / owner[0], root)
+            if previous_path.is_file():
+                raise ShadowSyncError("Shadow page title belongs to another live file")
+    elif path.is_file():
+        # A rebuild may have followed an in-graph symlink and recorded only
+        # its target. Without the original link we cannot confirm eligibility.
+        known = conn.execute("SELECT 1 FROM pages WHERE file_path = ?", (rel,)).fetchone()
+        if known is not None or is_page_quarantined(conn, rel):
+            raise ShadowSyncError("Cannot verify the source of a live Shadow path")
+        return
+    else:
+        conn.execute("DELETE FROM pages WHERE file_path = ?", (rel,))
+        clear_quarantined_page(conn, rel)
+
+    indexed, quarantined = _page_counts(conn)
+    indexed_delta = indexed - old_indexed
+    quarantined_delta = quarantined - old_quarantined
+    # Only a rebuild can establish the baseline. Replacing it with the current
+    # row counts would hide an unrelated missing page from the health check.
+    for key, delta in (
+        (META_INDEXED_PAGE_COUNT, indexed_delta),
+        (META_QUARANTINED_PAGE_COUNT, quarantined_delta),
+        (META_SOURCE_PAGE_COUNT, indexed_delta + quarantined_delta),
+    ):
+        if not delta:
+            continue
+        previous = get_meta(conn, key)
+        if previous:
+            updated = int(previous) + delta
+            if updated < 0:
+                raise ShadowSyncError("Shadow page count underflow")
+            set_meta(conn, key, str(updated))
+    set_meta(conn, META_LAST_INCREMENTAL_SYNC_AT, _utc_now_iso())
+
+
 def delete_shadow_page_by_file_path(graph_root: Path | str, rel_path: str) -> None:
-    """Remove a page row (and blocks) by sandboxed ``file_path``."""
+    """Reconcile a deletion against the file as it exists under the writer lock."""
     if not shadow_db_enabled():
         return
     root = resolved_graph_root(graph_root)
-    try:
-        with shadow_writer_lock(root):
-            conn = open_shadow_db(root)
-            try:
-                conn.execute("DELETE FROM pages WHERE file_path = ?", (rel_path,))
-                clear_quarantined_page(conn, rel_path)
-                set_meta(conn, META_LAST_INCREMENTAL_SYNC_AT, _utc_now_iso())
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-            finally:
-                conn.close()
-    except Exception:
-        record_shadow_sync_failure(root)
-        raise
+    # The file may already have been recreated when a debounced delete arrives.
+    sync_page_to_shadow(root, root / rel_path)
 
 
 def sync_page_into_connection(
@@ -310,8 +358,7 @@ def sync_page_to_shadow(graph_root: Path | str, page_path: Path | str) -> None:
         with shadow_writer_lock(root):
             conn = open_shadow_db(root)
             try:
-                sync_page_into_connection(conn, root, path)
-                set_meta(conn, META_LAST_INCREMENTAL_SYNC_AT, _utc_now_iso())
+                _sync_incremental_page(conn, root, path, rel)
                 conn.commit()
             except Exception:
                 conn.rollback()

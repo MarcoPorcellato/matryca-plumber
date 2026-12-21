@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import cast
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -149,10 +150,62 @@ def test_profile_probe_fails_closed_on_graph_mutation(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.parametrize("kind", ["gate_b", "soak"])
+@pytest.mark.parametrize("occupied", [None, "", "_renamed"])
+def test_writable_probe_preserves_graph_and_refuses_fixture_collisions(
+    tmp_path: Path, kind: str, occupied: str | None
+) -> None:
+    module = _module()
+    graph = _graph(tmp_path)
+    if occupied is not None:
+        existing = graph / "pages" / f"matryca_{kind}_fixture{occupied}.md"
+        existing.write_text("- existing page\n", encoding="utf-8")
+    before = module._graph_manifest_digest(graph)
+    probe = (
+        module._DEFAULT_ON_PROBE
+        if kind == "gate_b"
+        else importlib.import_module("beta_evidence.soak")._ON_PROBE
+    )
+    # Cycle 1 cannot mask a cleanup error with the periodic rebuild.
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=tmp_path,
+        env=module._safe_environment(graph, tmp_path / "cache", "default-on", 1),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert module._graph_manifest_digest(graph) == before
+    if occupied is None:
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["synthetic_crud"] == "PASS"
+    else:
+        assert result.returncode != 0
+        assert "FileExistsError" in result.stderr
+
+
 def test_default_on_cleanup_clears_quarantine_after_failure_before_rename(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    module = _module()
+    _check_quarantine_cleanup(tmp_path, monkeypatch, kind="gate_b", after_rename=False)
+
+
+@pytest.mark.parametrize("kind", ["gate_b", "soak"])
+def test_writable_probe_clears_quarantine_and_old_index_after_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    _check_quarantine_cleanup(tmp_path, monkeypatch, kind=kind, after_rename=True)
+
+
+def _check_quarantine_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, kind: str, after_rename: bool
+) -> None:
+    probe = (
+        _module()._DEFAULT_ON_PROBE
+        if kind == "gate_b"
+        else importlib.import_module("beta_evidence.soak")._ON_PROBE
+    )
     graph = _graph(tmp_path)
     cache = tmp_path / "cache"
     monkeypatch.setenv("MATRYCA_SHADOW_DB_ENABLED", "true")
@@ -163,32 +216,54 @@ def test_default_on_cleanup_clears_quarantine_after_failure_before_rename(
     from src.shadow.bootstrap import handle_shadow_watchdog_change, rebuild_shadow_from_graph
     from src.shadow.connection import open_shadow_db
     from src.shadow.health import ShadowHealthState, resolve_shadow_health
+    from src.shadow.meta import (
+        META_INDEXED_PAGE_COUNT,
+        META_QUARANTINED_PAGE_COUNT,
+        META_SOURCE_PAGE_COUNT,
+        get_meta,
+    )
     from src.shadow.quarantine import quarantined_file_paths
+    from src.shadow.query import search_blocks_fts
 
     rebuild_shadow_from_graph(graph)
-    fixture = graph / "pages" / ".matryca_gate_b_fixture.md"
-    renamed = fixture.with_name(".matryca_gate_b_fixture_renamed.md")
-    fixture.write_text("- bounded timeout fixture\n", encoding="utf-8")
+    fixture = graph / "pages" / f"matryca_{kind}_fixture.md"
+    renamed = fixture.with_name(f"matryca_{kind}_fixture_renamed.md")
+    fixture.write_text("- boundedtimeoutfixture\n", encoding="utf-8")
+    if after_rename:
+        handle_shadow_watchdog_change(graph, fixture, "created")
+        with open_shadow_db(graph) as connection:
+            assert search_blocks_fts(connection, "boundedtimeoutfixture")
+        fixture.rename(renamed)
+    owned = renamed if after_rename else fixture
 
     class _Failure:
         error = "timeout"
         content_hash = "deadbeef"
-        byte_count = 26
+        byte_count = owned.stat().st_size
         line_count = 1
 
     def fail_fixture(path: Path, root: Path):  # type: ignore[no-untyped-def]
-        if path == fixture:
+        if path == owned:
             return type("Result", (), {"ok": False, "page": None, "failure": _Failure()})()
         return real_parse(path, root)
 
     monkeypatch.setattr(sync_module, "parse_graph_page_bounded", fail_fixture)
-    handle_shadow_watchdog_change(graph, fixture, "created")
+    handle_shadow_watchdog_change(graph, owned, "created")
 
     with open_shadow_db(graph) as connection:
-        assert quarantined_file_paths(connection) == ["pages/.matryca_gate_b_fixture.md"]
-    assert resolve_shadow_health(graph) is ShadowHealthState.STALE
+        assert quarantined_file_paths(connection) == [owned.relative_to(graph).as_posix()]
+        assert connection.execute("SELECT reason FROM quarantined_pages").fetchall() == [
+            ("parse_timeout",)
+        ]
+        # A failed parse at the new name leaves the old indexed row until cleanup.
+        indexed = 2 if after_rename else 1
+        assert get_meta(connection, META_SOURCE_PAGE_COUNT) == str(indexed + 1)
+        assert get_meta(connection, META_INDEXED_PAGE_COUNT) == str(indexed)
+        assert get_meta(connection, META_QUARANTINED_PAGE_COUNT) == "1"
+    # The parked page is accounted for. A genuine count mismatch remains stale.
+    assert resolve_shadow_health(graph) is ShadowHealthState.READY
 
-    probe_tree = ast.parse(module._DEFAULT_ON_PROBE)
+    probe_tree = ast.parse(probe)
     cleanup = next(
         node
         for node in ast.walk(probe_tree)
@@ -202,18 +277,29 @@ def test_default_on_cleanup_clears_quarantine_after_failure_before_rename(
         )
     )
     cleanup_module = ast.fix_missing_locations(ast.Module(body=cleanup.finalbody, type_ignores=[]))
+    notify = Mock(wraps=handle_shadow_watchdog_change)
     exec(
-        compile(cleanup_module, "<gate-b-default-on-cleanup>", "exec"),
+        compile(cleanup_module, "<probe-cleanup>", "exec"),
         {
             "fixture": fixture,
+            "owned": owned,
             "renamed": renamed,
             "graph": graph,
-            "handle_shadow_watchdog_change": handle_shadow_watchdog_change,
+            "handle_shadow_watchdog_change": notify,
         },
     )
 
+    assert notify.call_args_list == [
+        call(graph, fixture, "deleted"),
+        call(graph, renamed, "deleted"),
+    ]
     with open_shadow_db(graph) as connection:
         assert quarantined_file_paths(connection) == []
+        assert connection.execute("SELECT file_path FROM pages").fetchall() == [("pages/Alpha.md",)]
+        assert not search_blocks_fts(connection, "boundedtimeoutfixture")
+        assert get_meta(connection, META_SOURCE_PAGE_COUNT) == "1"
+        assert get_meta(connection, META_INDEXED_PAGE_COUNT) == "1"
+        assert get_meta(connection, META_QUARANTINED_PAGE_COUNT) == "0"
     assert not fixture.exists()
     assert not renamed.exists()
     assert resolve_shadow_health(graph) is ShadowHealthState.READY

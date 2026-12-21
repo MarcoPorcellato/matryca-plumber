@@ -80,16 +80,20 @@ location = resolve_shadow_cache_location(graph)
 assert location.database_path.is_relative_to(cache_root)
 assert not location.database_path.is_relative_to(graph)
 
-fixture = graph / "pages" / ".matryca_gate_b_fixture.md"
-renamed = fixture.with_name(".matryca_gate_b_fixture_renamed.md")
-fixture.write_text(
-    "- matrycagatebuniquetoken parent\n"
-    "  id:: 3a333333-3333-4333-8333-333333333333\n"
-    "  - matrycagatebuniquetoken child\n"
-    "    id:: 4a444444-4444-4444-8444-444444444444\n",
-    encoding="utf-8",
-)
+fixture = graph / "pages" / "matryca_gate_b_fixture.md"
+renamed = fixture.with_name("matryca_gate_b_fixture_renamed.md")
+if os.path.lexists(renamed):
+    raise FileExistsError(renamed)
+stream = fixture.open("x", encoding="utf-8")
+owned = fixture
 try:
+    with stream:
+        stream.write(
+            "- matrycagatebuniquetoken parent\n"
+            "  id:: 3a333333-3333-4333-8333-333333333333\n"
+            "  - matrycagatebuniquetoken child\n"
+            "    id:: 4a444444-4444-4444-8444-444444444444\n"
+        )
     handle_shadow_watchdog_change(graph, fixture, "created")
     with open_shadow_db(graph) as connection:
         assert search_blocks_fts(connection, "matrycagatebuniquetoken", limit=2)
@@ -98,22 +102,24 @@ try:
         )
         assert subtree.status is SubtreeStatus.TRUNCATED
         assert len(subtree.nodes) == 1
-    fixture.rename(renamed)
+    if os.path.lexists(renamed):
+        raise FileExistsError(renamed)
+    owned = fixture.rename(renamed)
     handle_shadow_watchdog_change(graph, renamed, "created")
     with open_shadow_db(graph) as connection:
         assert connection.execute(
             "SELECT 1 FROM pages WHERE file_path=?",
-            ("pages/.matryca_gate_b_fixture.md",),
+            (fixture.relative_to(graph).as_posix(),),
         ).fetchone() is None
         assert connection.execute(
             "SELECT 1 FROM pages WHERE file_path=?",
-            ("pages/.matryca_gate_b_fixture_renamed.md",),
+            (renamed.relative_to(graph).as_posix(),),
         ).fetchone() is not None
 finally:
-    fixture.unlink(missing_ok=True)
-    renamed.unlink(missing_ok=True)
-    handle_shadow_watchdog_change(graph, fixture, "deleted")
-    handle_shadow_watchdog_change(graph, renamed, "deleted")
+    owned.unlink(missing_ok=True)
+    for path in (fixture, renamed):
+        if not path.exists() and not path.is_symlink():
+            handle_shadow_watchdog_change(graph, path, "deleted")
 
 if cycle % 12 == 0:
     with open_shadow_db(graph) as connection:

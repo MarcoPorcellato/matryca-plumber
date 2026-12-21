@@ -157,52 +157,64 @@ if cycle == 0:
 ensure_shadow_runtime_at_startup(graph)
 assert resolve_shadow_health(graph) is ShadowHealthState.READY
 
-fixture = graph / "pages" / ".matryca_soak_fixture.md"
-renamed = fixture.with_name(".matryca_soak_fixture_renamed.md")
-fixture.write_text(
-    "- matrycasoakuniquetoken parent\n"
-    "  id:: 1a111111-1111-4111-8111-111111111111\n"
-    "  - matrycasoakuniquetoken child\n"
-    "    id:: 2a222222-2222-4222-8222-222222222222\n",
-    encoding="utf-8",
-)
-handle_shadow_watchdog_change(graph, fixture, "created")
-conn = open_shadow_db(graph)
+fixture = graph / "pages" / "matryca_soak_fixture.md"
+renamed = fixture.with_name("matryca_soak_fixture_renamed.md")
+if os.path.lexists(renamed):
+    raise FileExistsError(renamed)
+stream = fixture.open("x", encoding="utf-8")
+owned = fixture
 try:
-    source_count = int(get_meta(conn, META_SOURCE_PAGE_COUNT) or "0")
-    indexed_count = int(get_meta(conn, META_INDEXED_PAGE_COUNT) or "0")
-    quarantined_count = int(get_meta(conn, META_QUARANTINED_PAGE_COUNT) or "0")
-    # Same post-quarantine invariant as the stability check below: a parked page is absent
-    # from `pages` by design, so the cache is fully accounted for when indexed plus
-    # quarantined covers every source page.
-    assert source_count == indexed_count + quarantined_count
-    assert search_blocks_fts(conn, "matrycasoakuniquetoken", limit=2)
-    result = query_subtree_by_block_uuid(conn, "1a111111-1111-4111-8111-111111111111", max_depth=1)
-    assert result.status is SubtreeStatus.TRUNCATED
-    assert len(result.nodes) == 1
-finally:
-    conn.close()
+    with stream:
+        stream.write(
+            "- matrycasoakuniquetoken parent\n"
+            "  id:: 1a111111-1111-4111-8111-111111111111\n"
+            "  - matrycasoakuniquetoken child\n"
+            "    id:: 2a222222-2222-4222-8222-222222222222\n"
+        )
+    handle_shadow_watchdog_change(graph, fixture, "created")
+    conn = open_shadow_db(graph)
+    try:
+        source_count = int(get_meta(conn, META_SOURCE_PAGE_COUNT) or "0")
+        indexed_count = int(get_meta(conn, META_INDEXED_PAGE_COUNT) or "0")
+        quarantined_count = int(get_meta(conn, META_QUARANTINED_PAGE_COUNT) or "0")
+        # Same post-quarantine invariant as the stability check below: a parked page is absent
+        # from `pages` by design, so the cache is fully accounted for when indexed plus
+        # quarantined covers every source page.
+        assert source_count == indexed_count + quarantined_count
+        assert search_blocks_fts(conn, "matrycasoakuniquetoken", limit=2)
+        result = query_subtree_by_block_uuid(
+            conn, "1a111111-1111-4111-8111-111111111111", max_depth=1
+        )
+        assert result.status is SubtreeStatus.TRUNCATED
+        assert len(result.nodes) == 1
+    finally:
+        conn.close()
 
-fixture.rename(renamed)
-handle_shadow_watchdog_change(graph, renamed, "created")
-conn = open_shadow_db(graph)
-try:
-    old = conn.execute(
-        "SELECT 1 FROM pages WHERE file_path=?", ("pages/.matryca_soak_fixture.md",)
-    ).fetchone()
-    new = conn.execute(
-        "SELECT 1 FROM pages WHERE file_path=?", ("pages/.matryca_soak_fixture_renamed.md",)
-    ).fetchone()
-    assert old is None
-    assert new is not None
+    if os.path.lexists(renamed):
+        raise FileExistsError(renamed)
+    owned = fixture.rename(renamed)
+    handle_shadow_watchdog_change(graph, renamed, "created")
+    conn = open_shadow_db(graph)
+    try:
+        old = conn.execute(
+            "SELECT 1 FROM pages WHERE file_path=?", (fixture.relative_to(graph).as_posix(),)
+        ).fetchone()
+        new = conn.execute(
+            "SELECT 1 FROM pages WHERE file_path=?", (renamed.relative_to(graph).as_posix(),)
+        ).fetchone()
+        assert old is None
+        assert new is not None
+    finally:
+        conn.close()
 finally:
-    conn.close()
-renamed.unlink()
-handle_shadow_watchdog_change(graph, renamed, "deleted")
+    owned.unlink()
+    for path in (fixture, renamed):
+        if not path.exists() and not path.is_symlink():
+            handle_shadow_watchdog_change(graph, path, "deleted")
 conn = open_shadow_db(graph)
 try:
     deleted = conn.execute(
-        "SELECT 1 FROM pages WHERE file_path=?", ("pages/.matryca_soak_fixture_renamed.md",)
+        "SELECT 1 FROM pages WHERE file_path=?", (renamed.relative_to(graph).as_posix(),)
     ).fetchone()
     assert deleted is None
 finally:
