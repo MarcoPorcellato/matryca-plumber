@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+## [2.1.0-rc.3] - 2026-12-21
+
+This third release candidate targets the ordinary Linux x86_64 and macOS
+arm64 profiles. It addresses a false stale status after page creation or
+deletion. An index that was already out of sync can still require a rebuild.
+
+Windows installation and the experimental OG gateway remain outside this
+qualification scope. RC2 results apply only to RC2.
+
 ### Fixed
 
 - **Shadow page counts** — [incremental updates](https://github.com/MarcoPorcellato/matryca-plumber/issues/705)
