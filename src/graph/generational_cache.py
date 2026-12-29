@@ -178,6 +178,89 @@ def _replace_bm25_doc(corpus: Bm25Corpus, rel: str, tokens: list[str]) -> None:
     corpus.avgdl = sum(corpus.doc_lens) / corpus.n_docs if corpus.n_docs else 1.0
 
 
+def _patch_alias_cache_locked(
+    key: str,
+    root: Path,
+    resolved: list[Path],
+    removed_rels: list[str] | None,
+) -> bool:
+    """Refresh touched pages in the warm alias cache. The caller must hold ``_lock``."""
+    alias_hit = _cache_get(_alias_cache, key)
+    if alias_hit is None:
+        return False
+    sig, idx = alias_hit
+    for rel in removed_rels or []:
+        remove_page_from_alias_index(idx, _page_title_from_rel(rel))
+    for path in resolved:
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            continue
+        title = _page_title_from_rel(rel)
+        if not path.is_file():
+            remove_page_from_alias_index(idx, title)
+            continue
+        remove_page_from_alias_index(idx, title)
+        index_aliases_from_file(idx, root, path)
+    new_sig = _patch_signature(
+        sig,
+        root,
+        updated_paths=resolved,
+        removed_rels=removed_rels,
+    )
+    _cache_set(_alias_cache, key, (new_sig, idx))
+    return True
+
+
+def _refresh_bm25_doc(corpus: Bm25Corpus, root: Path, path: Path) -> None:
+    """Re-index one page, or drop it from ``corpus`` when it is missing or unreadable."""
+    from src.rag.local_query import tokenize
+
+    try:
+        rel = path.relative_to(root).as_posix()
+    except ValueError:
+        return
+    if not path.is_file():
+        _remove_bm25_doc(corpus, rel)
+        return
+    try:
+        raw = read_graph_file_text(path, root, errors="replace")
+    except OSError:
+        _remove_bm25_doc(corpus, rel)
+        return
+    _replace_bm25_doc(corpus, rel, tokenize(raw))
+
+
+def _patch_bm25_cache_locked(
+    key: str,
+    root: Path,
+    resolved: list[Path],
+    removed_rels: list[str] | None,
+) -> bool:
+    """Refresh touched pages in the warm BM25 cache. The caller must hold ``_lock``."""
+    bm25_hit = _cache_get(_bm25_cache, key)
+    if bm25_hit is None:
+        return False
+    sig, corpus = bm25_hit
+    with corpus._query_lock:
+        if removed_rels or resolved:
+            corpus.query_cache.clear()
+            corpus.query_cache_result_rows = 0
+            corpus.query_cache_invalidations += 1
+        for rel in removed_rels or []:
+            _remove_bm25_doc(corpus, rel)
+        for path in resolved:
+            _refresh_bm25_doc(corpus, root, path)
+        new_sig = _patch_signature(
+            sig,
+            root,
+            updated_paths=resolved,
+            removed_rels=removed_rels,
+        )
+    _cache_set(_bm25_cache, key, (new_sig, corpus))
+    return True
+
+
 def patch_generational_caches_for_paths(
     graph_root: str | Path,
     changed_paths: list[Path],
@@ -192,76 +275,17 @@ def patch_generational_caches_for_paths(
     root = Path(graph_root).expanduser().resolve(strict=False)
     key = str(root)
     resolved = [p.expanduser().resolve(strict=False) for p in changed_paths]
-    patched = False
 
     with _lock:
-        alias_hit = _cache_get(_alias_cache, key)
-        if alias_hit is not None:
-            sig, idx = alias_hit
-            for rel in removed_rels or []:
-                remove_page_from_alias_index(idx, _page_title_from_rel(rel))
-            for path in resolved:
-                try:
-                    rel = path.relative_to(root).as_posix()
-                except ValueError:
-                    continue
-                title = _page_title_from_rel(rel)
-                if not path.is_file():
-                    remove_page_from_alias_index(idx, title)
-                    continue
-                remove_page_from_alias_index(idx, title)
-                index_aliases_from_file(idx, root, path)
-            new_sig = _patch_signature(
-                sig,
-                root,
-                updated_paths=resolved,
-                removed_rels=removed_rels,
-            )
-            _cache_set(_alias_cache, key, (new_sig, idx))
-            patched = True
-
-        bm25_hit = _cache_get(_bm25_cache, key)
-        if bm25_hit is not None:
-            sig, corpus = bm25_hit
-            from src.rag.local_query import tokenize
-
-            with corpus._query_lock:
-                if removed_rels or resolved:
-                    corpus.query_cache.clear()
-                    corpus.query_cache_result_rows = 0
-                    corpus.query_cache_invalidations += 1
-                for rel in removed_rels or []:
-                    _remove_bm25_doc(corpus, rel)
-                for path in resolved:
-                    try:
-                        rel = path.relative_to(root).as_posix()
-                    except ValueError:
-                        continue
-                    if not path.is_file():
-                        _remove_bm25_doc(corpus, rel)
-                        continue
-                    try:
-                        raw = read_graph_file_text(path, root, errors="replace")
-                    except OSError:
-                        _remove_bm25_doc(corpus, rel)
-                        continue
-                    toks = tokenize(raw)
-                    _replace_bm25_doc(corpus, rel, toks)
-                new_sig = _patch_signature(
-                    sig,
-                    root,
-                    updated_paths=resolved,
-                    removed_rels=removed_rels,
-                )
-            _cache_set(_bm25_cache, key, (new_sig, corpus))
-            patched = True
+        alias_patched = _patch_alias_cache_locked(key, root, resolved, removed_rels)
+        bm25_patched = _patch_bm25_cache_locked(key, root, resolved, removed_rels)
 
     if resolved:
         from .backlink_index import patch_backlink_index_for_paths
 
         patch_backlink_index_for_paths(root, resolved)
 
-    return patched
+    return alias_patched or bm25_patched
 
 
 def gc_generational_alias_cache(graph_root: str | Path) -> int:
