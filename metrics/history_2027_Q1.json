@@ -1,0 +1,920 @@
+{
+  "views": {
+    "2026-12-17": {
+      "count": 10,
+      "uniques": 9
+    },
+    "2026-12-18": {
+      "count": 8,
+      "uniques": 8
+    },
+    "2026-12-19": {
+      "count": 4,
+      "uniques": 3
+    },
+    "2026-12-20": {
+      "count": 13,
+      "uniques": 6
+    },
+    "2026-12-21": {
+      "count": 4,
+      "uniques": 4
+    },
+    "2026-12-22": {
+      "count": 7,
+      "uniques": 5
+    },
+    "2026-12-23": {
+      "count": 4,
+      "uniques": 4
+    },
+    "2026-12-24": {
+      "count": 10,
+      "uniques": 5
+    },
+    "2026-12-25": {
+      "count": 10,
+      "uniques": 6
+    },
+    "2026-12-26": {
+      "count": 4,
+      "uniques": 4
+    },
+    "2026-12-27": {
+      "count": 6,
+      "uniques": 5
+    },
+    "2026-12-28": {
+      "count": 10,
+      "uniques": 8
+    },
+    "2026-12-29": {
+      "count": 15,
+      "uniques": 9
+    },
+    "2026-12-30": {
+      "count": 10,
+      "uniques": 6
+    },
+    "2026-12-31": {
+      "count": 8,
+      "uniques": 7
+    },
+    "2027-01-01": {
+      "count": 59,
+      "uniques": 53
+    }
+  },
+  "clones": {
+    "2026-12-17": {
+      "count": 45,
+      "uniques": 35
+    },
+    "2026-12-18": {
+      "count": 10,
+      "uniques": 8
+    },
+    "2026-12-19": {
+      "count": 61,
+      "uniques": 28
+    },
+    "2026-12-20": {
+      "count": 40,
+      "uniques": 19
+    },
+    "2026-12-21": {
+      "count": 155,
+      "uniques": 33
+    },
+    "2026-12-22": {
+      "count": 64,
+      "uniques": 47
+    },
+    "2026-12-23": {
+      "count": 113,
+      "uniques": 67
+    },
+    "2026-12-24": {
+      "count": 37,
+      "uniques": 21
+    },
+    "2026-12-25": {
+      "count": 41,
+      "uniques": 30
+    },
+    "2026-12-26": {
+      "count": 24,
+      "uniques": 16
+    },
+    "2026-12-27": {
+      "count": 41,
+      "uniques": 24
+    },
+    "2026-12-28": {
+      "count": 47,
+      "uniques": 23
+    },
+    "2026-12-29": {
+      "count": 53,
+      "uniques": 40
+    },
+    "2026-12-30": {
+      "count": 58,
+      "uniques": 37
+    },
+    "2026-12-31": {
+      "count": 70,
+      "uniques": 50
+    },
+    "2027-01-01": {
+      "count": 148,
+      "uniques": 55
+    }
+  },
+  "releases": {
+    "2027-01-01": [
+      {
+        "tag": "v2.1.0-rc.2",
+        "assets": [
+          {
+            "binding.json": 4
+          },
+          {
+            "canonical-build.json": 2
+          },
+          {
+            "content-ledger.json": 2
+          },
+          {
+            "matryca_plumber-2.1.0rc2-py3-none-any.whl": 4
+          },
+          {
+            "matryca_plumber-2.1.0rc2.tar.gz": 4
+          },
+          {
+            "SHA256SUMS": 4
+          }
+        ]
+      },
+      {
+        "tag": "v2.1.0-rc.1",
+        "assets": [
+          {
+            "binding.json": 4
+          },
+          {
+            "canonical-build.json": 2
+          },
+          {
+            "content-ledger.json": 2
+          },
+          {
+            "matryca_plumber-2.1.0rc1-py3-none-any.whl": 4
+          },
+          {
+            "matryca_plumber-2.1.0rc1.tar.gz": 4
+          },
+          {
+            "SHA256SUMS": 4
+          }
+        ]
+      },
+      {
+        "tag": "v2.1.0-alpha.4",
+        "assets": [
+          {
+            "binding.json": 3
+          },
+          {
+            "canonical-build.json": 3
+          },
+          {
+            "content-ledger.json": 3
+          },
+          {
+            "matryca_plumber-2.1.0a4-py3-none-any.whl": 4
+          },
+          {
+            "matryca_plumber-2.1.0a4.tar.gz": 4
+          },
+          {
+            "SHA256SUMS": 4
+          }
+        ]
+      },
+      {
+        "tag": "v2.1.0-alpha.3",
+        "assets": [
+          {
+            "binding.json": 5
+          },
+          {
+            "canonical-build.json": 5
+          },
+          {
+            "content-ledger.json": 5
+          },
+          {
+            "matryca_plumber-2.1.0a3-py3-none-any.whl": 23
+          },
+          {
+            "matryca_plumber-2.1.0a3.tar.gz": 7
+          },
+          {
+            "SHA256SUMS": 7
+          }
+        ]
+      },
+      {
+        "tag": "v2.1.0-alpha.2",
+        "assets": [
+          {
+            "binding.json": 1
+          },
+          {
+            "canonical-build.json": 1
+          },
+          {
+            "content-ledger.json": 1
+          },
+          {
+            "matryca_plumber-2.1.0a2-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-2.1.0a2.tar.gz": 2
+          },
+          {
+            "SHA256SUMS": 2
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.1-rc.3",
+        "assets": [
+          {
+            "matryca_plumber-2.0.1rc3-py3-none-any.whl": 8
+          },
+          {
+            "matryca_plumber-2.0.1rc3.tar.gz": 8
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.1-rc.1",
+        "assets": [
+          {
+            "matryca_plumber-2.0.1rc1-py3-none-any.whl": 5
+          },
+          {
+            "matryca_plumber-2.0.1rc1.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0-py3-none-any.whl": 7
+          },
+          {
+            "matryca_plumber-2.0.0.tar.gz": 8
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-rc.2",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0rc2-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-2.0.0rc2.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-rc.1",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0rc1-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-2.0.0rc1.tar.gz": 2
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-beta.1",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0b1-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-2.0.0b1.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.14.5",
+        "assets": [
+          {
+            "matryca_plumber-1.14.5-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.14.5.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.14.3",
+        "assets": [
+          {
+            "matryca_plumber-1.14.3-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.14.3.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.14.2",
+        "assets": [
+          {
+            "matryca_plumber-1.14.2-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-1.14.2.tar.gz": 2
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.5",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a5-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a5.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.4",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a4-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a4.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.3",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a3-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a3.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.2",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a2-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a2.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.1",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a1-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a1.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a0-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a0.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.14.0",
+        "assets": [
+          {
+            "matryca_plumber-1.14.0-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-1.14.0.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.13.1",
+        "assets": [
+          {
+            "matryca_plumber-1.13.1-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-1.13.1.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.13.0",
+        "assets": [
+          {
+            "matryca_plumber-1.13.0-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-1.13.0.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.12.1",
+        "assets": [
+          {
+            "matryca_plumber-1.12.1-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-1.12.1.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.12.0",
+        "assets": [
+          {
+            "matryca_plumber-1.12.0-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.12.0.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.11.2",
+        "assets": [
+          {
+            "matryca_plumber-1.11.2-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.11.2.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.11.1",
+        "assets": [
+          {
+            "matryca_plumber-1.11.1-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.11.1.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.10.6",
+        "assets": [
+          {
+            "matryca_plumber-1.10.6-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.10.6.tar.gz": 2
+          }
+        ]
+      },
+      {
+        "tag": "v1.10.5",
+        "assets": [
+          {
+            "matryca_plumber-1.10.5-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-1.10.5.tar.gz": 2
+          }
+        ]
+      },
+      {
+        "tag": "v1.10.4",
+        "assets": [
+          {
+            "matryca_plumber-1.10.4-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-1.10.4.tar.gz": 2
+          }
+        ]
+      }
+    ],
+    "2027-01-02": [
+      {
+        "tag": "v2.1.0-rc.2",
+        "assets": [
+          {
+            "binding.json": 4
+          },
+          {
+            "canonical-build.json": 2
+          },
+          {
+            "content-ledger.json": 2
+          },
+          {
+            "matryca_plumber-2.1.0rc2-py3-none-any.whl": 4
+          },
+          {
+            "matryca_plumber-2.1.0rc2.tar.gz": 4
+          },
+          {
+            "SHA256SUMS": 4
+          }
+        ]
+      },
+      {
+        "tag": "v2.1.0-rc.1",
+        "assets": [
+          {
+            "binding.json": 4
+          },
+          {
+            "canonical-build.json": 2
+          },
+          {
+            "content-ledger.json": 2
+          },
+          {
+            "matryca_plumber-2.1.0rc1-py3-none-any.whl": 4
+          },
+          {
+            "matryca_plumber-2.1.0rc1.tar.gz": 4
+          },
+          {
+            "SHA256SUMS": 4
+          }
+        ]
+      },
+      {
+        "tag": "v2.1.0-alpha.4",
+        "assets": [
+          {
+            "binding.json": 3
+          },
+          {
+            "canonical-build.json": 3
+          },
+          {
+            "content-ledger.json": 3
+          },
+          {
+            "matryca_plumber-2.1.0a4-py3-none-any.whl": 4
+          },
+          {
+            "matryca_plumber-2.1.0a4.tar.gz": 4
+          },
+          {
+            "SHA256SUMS": 4
+          }
+        ]
+      },
+      {
+        "tag": "v2.1.0-alpha.3",
+        "assets": [
+          {
+            "binding.json": 5
+          },
+          {
+            "canonical-build.json": 5
+          },
+          {
+            "content-ledger.json": 5
+          },
+          {
+            "matryca_plumber-2.1.0a3-py3-none-any.whl": 23
+          },
+          {
+            "matryca_plumber-2.1.0a3.tar.gz": 7
+          },
+          {
+            "SHA256SUMS": 7
+          }
+        ]
+      },
+      {
+        "tag": "v2.1.0-alpha.2",
+        "assets": [
+          {
+            "binding.json": 1
+          },
+          {
+            "canonical-build.json": 1
+          },
+          {
+            "content-ledger.json": 1
+          },
+          {
+            "matryca_plumber-2.1.0a2-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-2.1.0a2.tar.gz": 2
+          },
+          {
+            "SHA256SUMS": 2
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.1-rc.3",
+        "assets": [
+          {
+            "matryca_plumber-2.0.1rc3-py3-none-any.whl": 8
+          },
+          {
+            "matryca_plumber-2.0.1rc3.tar.gz": 8
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.1-rc.1",
+        "assets": [
+          {
+            "matryca_plumber-2.0.1rc1-py3-none-any.whl": 5
+          },
+          {
+            "matryca_plumber-2.0.1rc1.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0-py3-none-any.whl": 7
+          },
+          {
+            "matryca_plumber-2.0.0.tar.gz": 8
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-rc.2",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0rc2-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-2.0.0rc2.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-rc.1",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0rc1-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-2.0.0rc1.tar.gz": 2
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-beta.1",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0b1-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-2.0.0b1.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.14.5",
+        "assets": [
+          {
+            "matryca_plumber-1.14.5-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.14.5.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.14.3",
+        "assets": [
+          {
+            "matryca_plumber-1.14.3-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.14.3.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.14.2",
+        "assets": [
+          {
+            "matryca_plumber-1.14.2-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-1.14.2.tar.gz": 2
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.5",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a5-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a5.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.4",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a4-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a4.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.3",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a3-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a3.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.2",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a2-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a2.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha.1",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a1-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a1.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v2.0.0-alpha",
+        "assets": [
+          {
+            "matryca_plumber-2.0.0a0-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-2.0.0a0.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.14.0",
+        "assets": [
+          {
+            "matryca_plumber-1.14.0-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-1.14.0.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.13.1",
+        "assets": [
+          {
+            "matryca_plumber-1.13.1-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-1.13.1.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.13.0",
+        "assets": [
+          {
+            "matryca_plumber-1.13.0-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-1.13.0.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.12.1",
+        "assets": [
+          {
+            "matryca_plumber-1.12.1-py3-none-any.whl": 1
+          },
+          {
+            "matryca_plumber-1.12.1.tar.gz": 1
+          }
+        ]
+      },
+      {
+        "tag": "v1.12.0",
+        "assets": [
+          {
+            "matryca_plumber-1.12.0-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.12.0.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.11.2",
+        "assets": [
+          {
+            "matryca_plumber-1.11.2-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.11.2.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.11.1",
+        "assets": [
+          {
+            "matryca_plumber-1.11.1-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.11.1.tar.gz": 3
+          }
+        ]
+      },
+      {
+        "tag": "v1.10.6",
+        "assets": [
+          {
+            "matryca_plumber-1.10.6-py3-none-any.whl": 3
+          },
+          {
+            "matryca_plumber-1.10.6.tar.gz": 2
+          }
+        ]
+      },
+      {
+        "tag": "v1.10.5",
+        "assets": [
+          {
+            "matryca_plumber-1.10.5-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-1.10.5.tar.gz": 2
+          }
+        ]
+      },
+      {
+        "tag": "v1.10.4",
+        "assets": [
+          {
+            "matryca_plumber-1.10.4-py3-none-any.whl": 2
+          },
+          {
+            "matryca_plumber-1.10.4.tar.gz": 2
+          }
+        ]
+      }
+    ]
+  }
+}
